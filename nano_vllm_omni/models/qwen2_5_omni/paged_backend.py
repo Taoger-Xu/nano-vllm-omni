@@ -71,6 +71,7 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
         head_dim: int,
         mrope_section: list[int] | None = None,
         emit_aux_hidden: bool = False,
+        input_proj: nn.Module | None = None,
     ) -> None:
         self.backbone = backbone
         self.lm_head = lm_head
@@ -80,6 +81,7 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
         self.head_dim = head_dim
         self.mrope_section = mrope_section
         self.emit_aux_hidden = emit_aux_hidden
+        self.input_proj = input_proj
 
         self.embed_tokens: nn.Module = backbone.embed_tokens
         self.layers: nn.ModuleList = backbone.layers
@@ -120,6 +122,8 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
                 q_len = 1
                 tok = torch.tensor([seq.last_token], dtype=torch.long, device=self.device)
                 emb = self.embed_tokens(tok)
+                if self.input_proj is not None:
+                    emb = self.input_proj(emb.to(dtype=self.dtype))
                 # Talker Decode 步若附带 Thinker 的逐 token 文本引导向量，则叠加到 codec embedding 上
                 trailing = seq.metadata.get("trailing_text_hidden")
                 if isinstance(trailing, torch.Tensor) and trailing.shape[0] > 0:

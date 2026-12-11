@@ -81,9 +81,9 @@ class Qwen25Thinker2TalkerProcessor(BaseStageInputProcessor):
         # 1. 将 Thinker Prefill 隐藏状态投影到 Talker 维度 [P, H_talker]
         prefill_proj = self.proj(state.prefill_hidden.to(device=device, dtype=dtype))
 
-        # 2. 末尾拼接 codec_bos（8293）作为 Talker 开始发声的引导位
+        # 2. 末尾拼接 codec_bos（8293）作为 Talker 开始发声的引导位（embed_tokens 输出 2048 维需先投影到 896）
         bos_id = torch.tensor([TALKER_CODEC_START_TOKEN_ID], dtype=torch.long, device=device)
-        bos_embed = self.talker_embed_tokens(bos_id).to(dtype=dtype)
+        bos_embed = self.proj(self.talker_embed_tokens(bos_id).to(dtype=dtype))
         if self.tts_bos_embed is not None:
             bos_embed = bos_embed + self.tts_bos_embed.to(device=device, dtype=dtype)
 

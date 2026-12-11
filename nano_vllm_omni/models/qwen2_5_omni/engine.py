@@ -80,8 +80,13 @@ class Qwen25OmniEngine:
                 device=self.device,
             )
         )
+        thinker_backbone = getattr(
+            self.hf_model.thinker.model,
+            "language_model",
+            self.hf_model.thinker.model,
+        )
         thinker_backend = HFQwen25PagedBackend(
-            backbone=self.hf_model.thinker.model,
+            backbone=thinker_backbone,
             lm_head=self.hf_model.thinker.lm_head,
             model_stage="thinker",
             num_q_heads=thinker_cfg.num_attention_heads,
@@ -122,6 +127,7 @@ class Qwen25OmniEngine:
             head_dim=talker_cfg.hidden_size // talker_cfg.num_attention_heads,
             mrope_section=talker_mrope,
             emit_aux_hidden=False,
+            input_proj=self.hf_model.talker.thinker_to_talker_proj,
         )
         self.stage1 = ARStage(
             config=s1_cfg,
@@ -132,12 +138,14 @@ class Qwen25OmniEngine:
         )
 
         # ---------- Stage 2: Token2Wav (GenStage 声码器) ----------
+        # Token2Wav 的 ODE 求解器与 BigVGAN 在 HF 默认以 float32 运行
+        self.hf_model.token2wav.float()
         s2_cfg = self.config.get_stage(2)
         self.stage2 = GenStage(config=s2_cfg, decode_fn=self._decode_token2wav_batch)
 
         # ---------- 跨 Stage 处理器与 Orchestrator ----------
         proj_module = self.hf_model.talker.thinker_to_talker_proj
-        thinker_embed = self.hf_model.thinker.model.embed_tokens
+        thinker_embed = thinker_backbone.embed_tokens
         tts_bos_id = getattr(talker_cfg, "tts_text_start_token_id", None)
         tts_eos_id = getattr(talker_cfg, "tts_text_end_token_id", None)
         tts_pad_id = getattr(talker_cfg, "tts_text_pad_token_id", None)
@@ -184,10 +192,11 @@ class Qwen25OmniEngine:
                     [item.token_ids], dtype=torch.long, device=self.device
                 )
                 spk_info = self.hf_model.speaker_map[speaker]
+                t2w_dtype = next(self.hf_model.token2wav.parameters()).dtype
                 wav_full = self.hf_model.token2wav(
                     codes,
-                    conditioning=spk_info["cond"].to(self.device, self.dtype),
-                    reference_mel=spk_info["ref_mel"].to(self.device, self.dtype),
+                    conditioning=spk_info["cond"].to(self.device, t2w_dtype),
+                    reference_mel=spk_info["ref_mel"].to(self.device, t2w_dtype),
                 )
                 wav_1d = wav_full.detach().float().cpu().reshape(-1)
                 # 裁掉左上下文对应的前缀采样点（每个 codec token 对应固定比例采样点）
