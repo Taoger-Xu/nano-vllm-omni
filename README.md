@@ -1,5 +1,7 @@
 # nano-vllm-omni
 
+<p align="center"><img src="assets/logo.png" alt="nano-vllm-omni" width="60%"></p>
+
 面向单卡 **RTX 5090 (32GB)** 的极简全模态推理引擎学习与实验项目。
 
 本项目参考 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 的核心思想，剥离生产级多机分布式、多硬件后端和复杂运维层，用清晰、可读、模块化的 Python 代码复现全模态推理引擎的**核心骨架**：

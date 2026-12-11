@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 990 180" width="990" height="180">
+  <defs>
+    <!-- "O" 渐变环拆成 4 段四分之一圆弧，每段沿弧方向做线性渐变，近似锥形渐变 -->
+    <linearGradient id="gTL" gradientUnits="userSpaceOnUse" x1="583" y1="96" x2="625" y2="49">
+      <stop offset="0" stop-color="#2E7CF6"/><stop offset="1" stop-color="#F59E3D"/>
+    </linearGradient>
+    <linearGradient id="gTR" gradientUnits="userSpaceOnUse" x1="625" y1="49" x2="667" y2="96">
+      <stop offset="0" stop-color="#F59E3D"/><stop offset="1" stop-color="#D9468F"/>
+    </linearGradient>
+    <linearGradient id="gBR" gradientUnits="userSpaceOnUse" x1="667" y1="96" x2="625" y2="143">
+      <stop offset="0" stop-color="#D9468F"/><stop offset="1" stop-color="#8B31C8"/>
+    </linearGradient>
+    <linearGradient id="gBL" gradientUnits="userSpaceOnUse" x1="625" y1="143" x2="583" y2="96">
+      <stop offset="0" stop-color="#8B31C8"/><stop offset="1" stop-color="#2E7CF6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="990" height="180" fill="#FFFFFF"/>
+
+  <!-- 左侧图标：黄 + 蓝两片斜切几何块（呼应 vLLM 标志风格） -->
+  <polygon points="14,74 52,74 68,150 54,150" fill="#F5B749"/>
+  <polygon points="58,150 94,62 120,62 84,150" fill="#4A9AF5"/>
+
+  <!-- "nano" -->
+  <text x="134" y="150"
+        font-family="DejaVu Sans, Verdana, sans-serif"
+        font-size="150" font-weight="400" fill="#444444">nano</text>
+  <!-- "-" -->
+  <rect x="520" y="100" width="42" height="13" fill="#444444"/>
+
+  <!-- 渐变 "O"：中心 (625, 96)，rx=42，ry=47，线宽 14 -->
+  <g fill="none" stroke-width="14" stroke-linecap="butt">
+    <path d="M583,96 A42,47 0 0 1 625,49"  stroke="url(#gTL)"/>
+    <path d="M625,49 A42,47 0 0 1 667,96"  stroke="url(#gTR)"/>
+    <path d="M667,96 A42,47 0 0 1 625,143" stroke="url(#gBR)"/>
+    <path d="M625,143 A42,47 0 0 1 583,96" stroke="url(#gBL)"/>
+  </g>
+
+  <!-- "mni" -->
+  <text x="690" y="150"
+        font-family="DejaVu Sans, Verdana, sans-serif"
+        font-size="150" font-weight="400" fill="#444444">mni</text>
+</svg>
