@@ -198,9 +198,9 @@ def test_qwen25_processors_projection_and_boundary_stripping() -> None:
     raw_codes = [TALKER_CODEC_START_TOKEN_ID, 10, 20, TALKER_CODEC_PAD_TOKEN_ID, 30, TALKER_CODEC_END_TOKEN_ID]
     assert strip_codec_boundaries(raw_codes) == [10, 20, 30]
 
-    # 2. 测试 Thinker -> Talker 投影处理器
+    # 2. 测试 Thinker -> Talker 投影处理器（talker_embed_tokens 与 Thinker 同维 16，经 proj 投到 8）
     proj = nn.Linear(16, 8, bias=False)
-    talker_emb = nn.Embedding(8448, 8)
+    talker_emb = nn.Embedding(8448, 16)
     t2t = Qwen25Thinker2TalkerProcessor(
         target_stage_id=1,
         thinker_to_talker_proj=proj,
