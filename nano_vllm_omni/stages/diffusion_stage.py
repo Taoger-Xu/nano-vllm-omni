@@ -1,0 +1,109 @@
+"""按去噪步推进的扩散模型阶段（例如 DiT 去噪 + VAE 解码）。"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import torch
+
+from nano_vllm_omni.config import StageConfig
+from nano_vllm_omni.payload import StageOutput, StagePayload
+from nano_vllm_omni.stages.base import BaseStage
+
+
+@dataclass
+class DiffusionRequestState:
+    """DiffusionStage 内部维护的单条请求去噪状态。"""
+
+    req_id: str
+    payload: StagePayload
+    num_steps: int
+    current_step: int = 0
+    latents: torch.Tensor | None = None
+    conditioning: dict[str, Any] = field(default_factory=dict)
+
+
+PrepareFn = Callable[[DiffusionRequestState], None]
+DenoiseStepFn = Callable[[list[DiffusionRequestState]], None]
+DecodeLatentsFn = Callable[[DiffusionRequestState], StagePayload]
+
+
+class DiffusionStage(BaseStage):
+    """兼容 Orchestrator 统一 step() 主循环的逐去噪步阶段。
+
+    单条请求的生命周期：
+    1. ``prepare_fn(state)``：编码提示词/条件并初始化噪声隐变量（latents）。
+    2. ``denoise_step_fn(active_batch)``：将所有活跃请求推进 1 个去噪步。
+    3. ``decode_fn(state)``：去噪完成后（如经 VAE 解码）生成最终 ``StagePayload``。
+    """
+
+    def __init__(
+        self,
+        config: StageConfig,
+        prepare_fn: PrepareFn,
+        denoise_step_fn: DenoiseStepFn,
+        decode_fn: DecodeLatentsFn,
+        default_num_steps: int = 20,
+    ) -> None:
+        super().__init__(config)
+        self.prepare_fn = prepare_fn
+        self.denoise_step_fn = denoise_step_fn
+        self.decode_fn = decode_fn
+        self.default_num_steps = default_num_steps
+
+        self._waiting: deque[DiffusionRequestState] = deque()
+        self._running: list[DiffusionRequestState] = []
+
+    def add_request(self, payload: StagePayload) -> None:
+        num_steps = int(payload.metadata.get("num_inference_steps", self.default_num_steps))
+        self._waiting.append(
+            DiffusionRequestState(
+                req_id=payload.req_id,
+                payload=payload,
+                num_steps=num_steps,
+            )
+        )
+
+    def step(self) -> list[StageOutput]:
+        # 在不超过本 Stage 并发上限的前提下，准入等待队列中的请求
+        while self._waiting and len(self._running) < self.config.max_num_seqs:
+            state = self._waiting.popleft()
+            self.prepare_fn(state)
+            self._running.append(state)
+
+        if not self._running:
+            return []
+
+        # 将所有活跃请求统一推进 1 步去噪
+        self.denoise_step_fn(self._running)
+        for state in self._running:
+            state.current_step += 1
+
+        outputs: list[StageOutput] = []
+        still_running: list[DiffusionRequestState] = []
+        for state in self._running:
+            if state.current_step >= state.num_steps:
+                out_payload = self.decode_fn(state)
+                outputs.append(
+                    StageOutput(
+                        req_id=state.req_id,
+                        stage_id=self.stage_id,
+                        payload=out_payload,
+                        finished=True,
+                    )
+                )
+            else:
+                still_running.append(state)
+
+        self._running = still_running
+        return outputs
+
+    def has_pending(self) -> bool:
+        return bool(self._waiting or self._running)
+
+    def abort(self, req_id: str) -> None:
+        self._waiting = deque(s for s in self._waiting if s.req_id != req_id)
+        self._running = [s for s in self._running if s.req_id != req_id]
