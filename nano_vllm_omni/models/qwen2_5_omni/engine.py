@@ -1,0 +1,294 @@
+"""Qwen2.5-Omni-3B 端到端引擎封装：将真实权重接入 3-Stage Orchestrator 流水线。"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import torch
+
+from nano_vllm_omni.config import PipelineConfig
+from nano_vllm_omni.models.qwen2_5_omni.paged_backend import HFQwen25PagedBackend
+from nano_vllm_omni.models.qwen2_5_omni.pipeline import (
+    QWEN25_TALKER_EOS_TOKEN_ID,
+    QWEN25_THINKER_EOS_TOKEN_ID,
+    build_qwen25_omni_pipeline_config,
+)
+from nano_vllm_omni.models.qwen2_5_omni.processor import (
+    Qwen25Talker2Token2WavProcessor,
+    Qwen25Thinker2TalkerProcessor,
+)
+from nano_vllm_omni.orchestrator import Orchestrator
+from nano_vllm_omni.payload import StagePayload
+from nano_vllm_omni.stages.ar import ARModelRunner, ARStage, KVCacheConfig, PagedKVCache
+from nano_vllm_omni.stages.gen_stage import GenStage
+
+
+@dataclass
+class GenerationResult:
+    """单条全模态请求的生成结果与性能指标。"""
+
+    req_id: str
+    text: str
+    text_token_ids: list[int]
+    audio: torch.Tensor
+    sample_rate: int
+    ttft_s: float
+    ttfp_s: float
+    e2e_s: float
+    rtf: float
+
+
+class Qwen25OmniEngine:
+    """基于 nano-vllm-omni 三阶段骨架驱动真实 Qwen2.5-Omni-3B 权重的推理引擎。"""
+
+    def __init__(
+        self,
+        model_path: str,
+        pipeline_config: PipelineConfig | None = None,
+        thinker_kv_blocks: int = 128,
+        talker_kv_blocks: int = 128,
+        chunk_ramp: tuple[int, ...] = (12, 24, 50),
+        left_context: int = 12,
+    ) -> None:
+        from transformers import Qwen2_5OmniForConditionalGeneration, Qwen2_5OmniProcessor
+
+        self.config = pipeline_config or build_qwen25_omni_pipeline_config(model_path)
+        self.device = torch.device(self.config.device)
+        self.dtype = getattr(torch, self.config.dtype)
+
+        self.hf_processor = Qwen2_5OmniProcessor.from_pretrained(model_path)
+        self.hf_model = Qwen2_5OmniForConditionalGeneration.from_pretrained(
+            model_path,
+            dtype=self.dtype,
+        ).to(self.device)
+        self.hf_model.eval()
+
+        # ---------- Stage 0: Thinker (ARStage + PagedKVCache + Prefix Caching) ----------
+        thinker_cfg = self.hf_model.config.thinker_config.text_config
+        s0_cfg = self.config.get_stage(0)
+        thinker_mrope = (thinker_cfg.rope_scaling or {}).get("mrope_section")
+        thinker_kv = PagedKVCache(
+            KVCacheConfig(
+                num_layers=thinker_cfg.num_hidden_layers,
+                num_blocks=thinker_kv_blocks,
+                block_size=s0_cfg.kvcache_block_size,
+                num_kv_heads=thinker_cfg.num_key_value_heads,
+                head_dim=thinker_cfg.hidden_size // thinker_cfg.num_attention_heads,
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+        thinker_backend = HFQwen25PagedBackend(
+            backbone=self.hf_model.thinker.model,
+            lm_head=self.hf_model.thinker.lm_head,
+            model_stage="thinker",
+            num_q_heads=thinker_cfg.num_attention_heads,
+            num_kv_heads=thinker_cfg.num_key_value_heads,
+            head_dim=thinker_cfg.hidden_size // thinker_cfg.num_attention_heads,
+            mrope_section=thinker_mrope,
+            emit_aux_hidden=True,
+        )
+        self.stage0 = ARStage(
+            config=s0_cfg,
+            model_runner=ARModelRunner(thinker_backend, thinker_kv),
+            num_kvcache_blocks=thinker_kv_blocks,
+            eos_token_id=QWEN25_THINKER_EOS_TOKEN_ID,
+            enable_prefix_caching=True,
+        )
+
+        # ---------- Stage 1: Talker (ARStage + PagedKVCache, 关闭前缀缓存) ----------
+        talker_cfg = self.hf_model.config.talker_config
+        s1_cfg = self.config.get_stage(1)
+        talker_mrope = (talker_cfg.rope_scaling or {}).get("mrope_section")
+        talker_kv = PagedKVCache(
+            KVCacheConfig(
+                num_layers=talker_cfg.num_hidden_layers,
+                num_blocks=talker_kv_blocks,
+                block_size=s1_cfg.kvcache_block_size,
+                num_kv_heads=talker_cfg.num_key_value_heads,
+                head_dim=talker_cfg.hidden_size // talker_cfg.num_attention_heads,
+                dtype=self.dtype,
+                device=self.device,
+            )
+        )
+        talker_backend = HFQwen25PagedBackend(
+            backbone=self.hf_model.talker.model,
+            lm_head=self.hf_model.talker.codec_head,
+            model_stage="talker",
+            num_q_heads=talker_cfg.num_attention_heads,
+            num_kv_heads=talker_cfg.num_key_value_heads,
+            head_dim=talker_cfg.hidden_size // talker_cfg.num_attention_heads,
+            mrope_section=talker_mrope,
+            emit_aux_hidden=False,
+        )
+        self.stage1 = ARStage(
+            config=s1_cfg,
+            model_runner=ARModelRunner(talker_backend, talker_kv),
+            num_kvcache_blocks=talker_kv_blocks,
+            eos_token_id=QWEN25_TALKER_EOS_TOKEN_ID,
+            enable_prefix_caching=False,
+        )
+
+        # ---------- Stage 2: Token2Wav (GenStage 声码器) ----------
+        s2_cfg = self.config.get_stage(2)
+        self.stage2 = GenStage(config=s2_cfg, decode_fn=self._decode_token2wav_batch)
+
+        # ---------- 跨 Stage 处理器与 Orchestrator ----------
+        proj_module = self.hf_model.talker.thinker_to_talker_proj
+        thinker_embed = self.hf_model.thinker.model.embed_tokens
+        tts_bos_id = getattr(talker_cfg, "tts_text_start_token_id", None)
+        tts_eos_id = getattr(talker_cfg, "tts_text_end_token_id", None)
+        tts_pad_id = getattr(talker_cfg, "tts_text_pad_token_id", None)
+
+        def _proj_special(tid: int | None) -> torch.Tensor | None:
+            if tid is None:
+                return None
+            with torch.inference_mode():
+                emb = thinker_embed(torch.tensor([tid], dtype=torch.long, device=self.device))
+                return proj_module(emb.to(dtype=self.dtype))
+
+        self.orchestrator = Orchestrator(
+            pipeline_config=self.config,
+            stages={0: self.stage0, 1: self.stage1, 2: self.stage2},
+            processors={
+                (0, 1): Qwen25Thinker2TalkerProcessor(
+                    target_stage_id=1,
+                    thinker_to_talker_proj=proj_module,
+                    talker_embed_tokens=self.hf_model.talker.model.embed_tokens,
+                    tts_bos_embed=_proj_special(tts_bos_id),
+                    tts_eos_embed=_proj_special(tts_eos_id),
+                    tts_pad_embed=_proj_special(tts_pad_id),
+                ),
+                (1, 2): Qwen25Talker2Token2WavProcessor(
+                    target_stage_id=2,
+                    chunk_ramp=chunk_ramp,
+                    left_context=left_context,
+                ),
+            },
+        )
+        self._req_counter = 0
+
+    @torch.inference_mode()
+    def _decode_token2wav_batch(self, batch: list[StagePayload]) -> list[StagePayload]:
+        """调用 Qwen2.5-Omni 的 Token2Wav 声码器将音频 codec token 还原为 24kHz 波形。"""
+        outputs: list[StagePayload] = []
+        for item in batch:
+            speaker = item.metadata.get("speaker", "Chelsie")
+            left_ctx = int(item.metadata.get("left_context_len", 0))
+            if not item.token_ids:
+                wav = torch.zeros(0, dtype=torch.float32)
+            else:
+                codes = torch.tensor(
+                    [item.token_ids], dtype=torch.long, device=self.device
+                )
+                spk_info = self.hf_model.speaker_map[speaker]
+                wav_full = self.hf_model.token2wav(
+                    codes,
+                    conditioning=spk_info["cond"].to(self.device, self.dtype),
+                    reference_mel=spk_info["ref_mel"].to(self.device, self.dtype),
+                )
+                wav_1d = wav_full.detach().float().cpu().reshape(-1)
+                # 裁掉左上下文对应的前缀采样点（每个 codec token 对应固定比例采样点）
+                if left_ctx > 0 and len(item.token_ids) > 0:
+                    samples_per_tok = wav_1d.numel() // len(item.token_ids)
+                    wav = wav_1d[left_ctx * samples_per_tok :]
+                else:
+                    wav = wav_1d
+
+            outputs.append(
+                StagePayload(
+                    req_id=item.req_id,
+                    stage_id=2,
+                    chunk_idx=item.chunk_idx,
+                    is_finished=item.is_finished,
+                    token_ids=list(item.token_ids),
+                    tensors={"audio.waveform": wav},
+                    metadata={"sample_rate": 24000, "speaker": speaker},
+                )
+            )
+        return outputs
+
+    def _build_prompt_ids(self, prompt: str) -> list[int]:
+        conversation = [
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "You are Qwen, a virtual human developed by the Qwen Team, "
+                            "Alibaba Group, capable of perceiving auditory and visual inputs, "
+                            "as well as generating text and speech."
+                        ),
+                    }
+                ],
+            },
+            {"role": "user", "content": [{"type": "text", "text": prompt}]},
+        ]
+        text = self.hf_processor.apply_chat_template(
+            conversation, add_generation_prompt=True, tokenize=False
+        )
+        encoded = self.hf_processor(text=text, return_tensors="pt")
+        return encoded["input_ids"][0].tolist()
+
+    def generate(self, prompt: str, speaker: str = "Chelsie") -> GenerationResult:
+        """同步提交单条文本请求，驱动 3-Stage 流水线并统计 TTFT / TTFP / E2EL / RTF。"""
+        self._req_counter += 1
+        req_id = f"req-{self._req_counter}"
+        prompt_ids = self._build_prompt_ids(prompt)
+
+        self.orchestrator.submit(
+            StagePayload(
+                req_id=req_id,
+                stage_id=0,
+                token_ids=prompt_ids,
+                metadata={"speaker": speaker},
+            )
+        )
+
+        text_tokens: list[int] = []
+        audio_chunks: list[torch.Tensor] = []
+        ttft_s: float | None = None
+        ttfp_s: float | None = None
+
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
+
+        for out in self.orchestrator.run_until_complete():
+            if out.req_id != req_id:
+                continue
+            now = time.perf_counter() - t0
+            if out.modality == "text":
+                if ttft_s is None:
+                    ttft_s = now
+                text_tokens.extend(out.token_ids)
+            elif out.modality == "audio" and out.audio is not None and out.audio.numel() > 0:
+                if ttfp_s is None:
+                    ttfp_s = now
+                audio_chunks.append(out.audio)
+
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+        e2e_s = time.perf_counter() - t0
+
+        full_audio = torch.cat(audio_chunks, dim=0) if audio_chunks else torch.zeros(0)
+        duration_s = full_audio.numel() / 24000.0
+        rtf = e2e_s / duration_s if duration_s > 0 else float("inf")
+        decoded_text = self.hf_processor.tokenizer.decode(
+            text_tokens, skip_special_tokens=True
+        )
+
+        return GenerationResult(
+            req_id=req_id,
+            text=decoded_text,
+            text_token_ids=text_tokens,
+            audio=full_audio,
+            sample_rate=24000,
+            ttft_s=ttft_s or e2e_s,
+            ttfp_s=ttfp_s or e2e_s,
+            e2e_s=e2e_s,
+            rtf=rtf,
+        )
