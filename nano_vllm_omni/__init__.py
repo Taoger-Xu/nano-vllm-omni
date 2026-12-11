@@ -18,7 +18,9 @@ from nano_vllm_omni.stages import (
     BlockManager,
     DiffusionStage,
     GenStage,
+    KVCacheConfig,
     OmniSequence,
+    PagedKVCache,
     SequenceStatus,
 )
 
@@ -34,9 +36,11 @@ __all__ = [
     "DiffusionStage",
     "GenStage",
     "InProcessQueueConnector",
+    "KVCacheConfig",
     "OmniOutput",
     "OmniSequence",
     "Orchestrator",
+    "PagedKVCache",
     "PassthroughProcessor",
     "PipelineConfig",
     "SamplingParams",

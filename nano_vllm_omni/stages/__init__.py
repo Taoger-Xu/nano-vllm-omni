@@ -6,7 +6,9 @@ from nano_vllm_omni.stages.ar import (
     BaseARModelRunner,
     Block,
     BlockManager,
+    KVCacheConfig,
     OmniSequence,
+    PagedKVCache,
     SequenceStatus,
 )
 from nano_vllm_omni.stages.base import BaseStage
@@ -22,6 +24,8 @@ __all__ = [
     "BlockManager",
     "DiffusionStage",
     "GenStage",
+    "KVCacheConfig",
     "OmniSequence",
+    "PagedKVCache",
     "SequenceStatus",
 ]
