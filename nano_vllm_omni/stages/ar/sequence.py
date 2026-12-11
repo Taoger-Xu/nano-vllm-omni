@@ -113,3 +113,19 @@ class OmniSequence:
         """记录本步产出的辅助张量（如 hidden_states / embed）。"""
         for key, tensor in step_aux.items():
             self.aux_outputs.setdefault(key, []).append(tensor)
+
+    def can_decode_step(self) -> bool:
+        """判断当前序列在流式上游模式下是否已凑够本步 Decode 所需的条件向量。
+
+        用于 Thinker -> Talker 边想边说场景：若 Talker 追尾 Thinker（提词器暂空且上游未结束），
+        返回 False 让调度器暂时挂起该序列，避免误用 tts_pad_embed 导致提前截断。
+        """
+        if not self.metadata.get("streaming_trailing_input", False):
+            return True
+        if self.metadata.get("upstream_finished", False):
+            return True
+        trailing = self.metadata.get("trailing_text_hidden")
+        if not isinstance(trailing, torch.Tensor):
+            return False
+        # 第 k 步 Decode（num_completion_tokens == k）需要读取 trailing[k - 1]
+        return trailing.shape[0] >= self.num_completion_tokens

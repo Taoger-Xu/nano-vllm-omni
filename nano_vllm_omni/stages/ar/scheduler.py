@@ -34,6 +34,10 @@ class ARScheduler:
     def has_pending(self) -> bool:
         return not self.is_finished()
 
+    def get_sequence(self, req_id: str) -> OmniSequence | None:
+        """按 req_id 查询仍在等待或运行中的序列（供流式 update_request 使用）。"""
+        return self._req_index.get(req_id)
+
     def add(self, seq: OmniSequence) -> None:
         """将新请求加入 waiting 队列。"""
         if seq.req_id in self._req_index:
@@ -66,8 +70,13 @@ class ARScheduler:
             return scheduled_seqs, True
 
         # 阶段 B：Decode 调度，若物理块不足则从 running 队尾抢占腾出显存
+        # 对处于流式追尾等待（can_decode_step() == False）的序列暂时挂起跳过本步
+        stalled_seqs: list[OmniSequence] = []
         while self.running and num_seqs < self.max_num_seqs:
             seq = self.running.popleft()
+            if not seq.can_decode_step():
+                stalled_seqs.append(seq)
+                continue
             while not self.block_manager.can_append(seq):
                 if self.running:
                     self.preempt(self.running.pop())
@@ -79,7 +88,12 @@ class ARScheduler:
                 self.block_manager.may_append(seq)
                 scheduled_seqs.append(seq)
 
+        # 将挂起等待上游的序列和本步调度序列归还 running 队列
+        if stalled_seqs:
+            self.running.extendleft(reversed(stalled_seqs))
         if not scheduled_seqs:
+            if stalled_seqs:
+                return [], False
             raise RuntimeError(
                 "KV Cache 物理块不足，无法调度任何序列；请增大 num_blocks 或减小 max_tokens。"
             )

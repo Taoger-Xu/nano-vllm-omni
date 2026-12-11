@@ -237,3 +237,97 @@ def test_qwen25_processors_projection_and_boundary_stripping() -> None:
         async_chunk=True,
     )
     assert len(p1) == 1 and p1[0].token_ids == [11, 12]
+
+
+def test_full_streaming_thinker_to_talker_and_stall_gating() -> None:
+    """验证 Thinker->Talker 全链路流式（Prefill 即刻发车 + 提词器空队列挂起 + 动态追加恢复）。"""
+    proj = nn.Linear(16, 8, bias=False)
+    talker_emb = nn.Embedding(8448, 16)
+    tts_eos = torch.ones(1, 8) * 9.0
+    tts_pad = torch.ones(1, 8) * 7.0
+    t2t = Qwen25Thinker2TalkerProcessor(
+        target_stage_id=1,
+        thinker_to_talker_proj=proj,
+        talker_embed_tokens=talker_emb,
+        tts_eos_embed=tts_eos,
+        tts_pad_embed=tts_pad,
+    )
+
+    # 1. Thinker Prefill 完成（finished=False）-> 立刻吐出 chunk 0 启动 Talker
+    p0 = t2t.process(
+        StageOutput(
+            req_id="rs",
+            stage_id=0,
+            payload=StagePayload(req_id="rs", stage_id=0, token_ids=[1], tensors={"hidden": torch.ones(4, 16)}),
+            finished=False,
+        ),
+        async_chunk=True,
+    )
+    assert len(p0) == 1
+    assert p0[0].chunk_idx == 0 and p0[0].is_finished is False
+    assert p0[0].tensors["inputs_embeds"].shape == (5, 8)  # 4 prefill + 1 bos
+    assert p0[0].metadata["streaming_trailing_input"] is True
+    assert p0[0].metadata["upstream_finished"] is False
+
+    # 2. 用极简 Runner 验证 ARStage 追尾挂起与 update_request 恢复
+    class _StepRunner:
+        def run(self, seqs, is_prefill):
+            return [500 + s.num_completion_tokens for s in seqs], [{} for _ in seqs]
+
+    stage1 = ARStage(
+        StageConfig(
+            stage_id=1,
+            model_stage="talker",
+            execution_type=StageExecutionType.AR,
+            kvcache_block_size=4,
+            default_sampling_params=SamplingParams(max_tokens=4),
+        ),
+        model_runner=_StepRunner(),  # type: ignore[arg-type]
+        num_kvcache_blocks=8,
+        enable_prefix_caching=False,
+    )
+    stage1.add_request(p0[0])
+
+    # Talker Prefill 立即产出第 1 个音频 token
+    outs_prefill = stage1.step()
+    assert len(outs_prefill) == 1
+
+    # 此时提词器为空且上游未结束 -> Talker 必须挂起（返回空列表，不报错也不误用 pad）
+    assert stage1.step() == []
+    assert stage1.has_pending() is True
+
+    # Thinker 吐出第 1 个 Decode 字 -> 追加给 Talker -> Talker 立即恢复推进 1 步
+    p1 = t2t.process(
+        StageOutput(
+            req_id="rs",
+            stage_id=0,
+            payload=StagePayload(req_id="rs", stage_id=0, token_ids=[2], tensors={"hidden": torch.ones(1, 16)}),
+            finished=False,
+        ),
+        async_chunk=True,
+    )
+    assert len(p1) == 1 and p1[0].tensors["trailing_text_chunk"].shape == (1, 8)
+    stage1.update_request(p1[0])
+    assert len(stage1.step()) == 1
+    # 再次追尾 -> 再次挂起
+    assert stage1.step() == []
+
+    # Thinker 结束（附带 tts_eos）-> 解锁后 Talker 可自由用 tts_pad 跑完剩余 max_tokens
+    p2 = t2t.process(
+        StageOutput(
+            req_id="rs",
+            stage_id=0,
+            payload=StagePayload(req_id="rs", stage_id=0, token_ids=[3], tensors={"hidden": torch.ones(1, 16)}),
+            finished=True,
+        ),
+        async_chunk=True,
+    )
+    assert len(p2) == 1 and p2[0].is_finished is True
+    assert p2[0].tensors["trailing_text_chunk"].shape == (2, 8)  # 1 decode + 1 tts_eos
+    stage1.update_request(p2[0])
+
+    remaining = 0
+    while stage1.has_pending():
+        remaining += len(stage1.step())
+    assert remaining == 2  # 共 max_tokens=4，前面已跑 2 步，剩余 2 步全部跑完
+    assert len(stage1.block_manager.free_block_ids) == 8

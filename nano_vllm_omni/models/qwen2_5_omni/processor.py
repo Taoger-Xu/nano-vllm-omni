@@ -29,10 +29,17 @@ class _ThinkerAccumState:
     prefill_hidden: torch.Tensor | None = None
     decode_hiddens: list[torch.Tensor] = field(default_factory=list)
     output_token_ids: list[int] = field(default_factory=list)
+    prefill_sent: bool = False
+    chunk_idx: int = 0
 
 
 class Qwen25Thinker2TalkerProcessor(BaseStageInputProcessor):
-    """将 Thinker 的隐藏状态投影并组装为 Talker 的条件输入 ``inputs_embeds``。"""
+    """将 Thinker 的隐藏状态投影并组装为 Talker 的条件输入 ``inputs_embeds``。
+
+    - 同步模式（``async_chunk=False``）：等 Thinker 全部 Decode 结束后一次性投影并交接完整提词器；
+    - 全链路流式模式（``async_chunk=True``）：Thinker Prefill 刚完成即刻启动 Talker Prefill，
+      随后每 Decode 出 1 个字就实时投影成 ``trailing_text_chunk`` 追加给 Talker，实现边想边说。
+    """
 
     def __init__(
         self,
@@ -51,6 +58,20 @@ class Qwen25Thinker2TalkerProcessor(BaseStageInputProcessor):
         self.tts_pad_embed = tts_pad_embed
         self._states: dict[str, _ThinkerAccumState] = {}
 
+    def _build_prefill_embeds(
+        self,
+        prefill_hidden: torch.Tensor,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> torch.Tensor:
+        """投影 Thinker Prefill 隐藏状态并在末尾拼接 codec_bos（8293）。"""
+        prefill_proj = self.proj(prefill_hidden.to(device=device, dtype=dtype))
+        bos_id = torch.tensor([TALKER_CODEC_START_TOKEN_ID], dtype=torch.long, device=device)
+        bos_embed = self.proj(self.talker_embed_tokens(bos_id).to(dtype=dtype))
+        if self.tts_bos_embed is not None:
+            bos_embed = bos_embed + self.tts_bos_embed.to(device=device, dtype=dtype)
+        return torch.cat([prefill_proj, bos_embed], dim=0)
+
     @torch.inference_mode()
     def process(
         self,
@@ -61,35 +82,84 @@ class Qwen25Thinker2TalkerProcessor(BaseStageInputProcessor):
         state = self._states.setdefault(req_id, _ThinkerAccumState())
 
         hidden = upstream_output.payload.tensors.get("hidden")
+        state.output_token_ids.extend(upstream_output.payload.token_ids)
+
+        device = next(self.proj.parameters()).device
+        dtype = next(self.proj.parameters()).dtype
+
+        # ==================== 全链路流式分支（Thinker 边想、Talker 边说） ====================
+        if async_chunk:
+            if not state.prefill_sent:
+                if hidden is None:
+                    return []
+                inputs_embeds = self._build_prefill_embeds(hidden, device, dtype)
+                state.prefill_sent = True
+                state.chunk_idx = 1
+
+                if upstream_output.finished and self.tts_eos_embed is not None:
+                    init_trailing = self.tts_eos_embed.to(device=device, dtype=dtype)
+                else:
+                    init_trailing = torch.empty(
+                        (0, inputs_embeds.shape[-1]), device=device, dtype=dtype
+                    )
+
+                meta = dict(upstream_output.payload.metadata)
+                meta["streaming_trailing_input"] = True
+                meta["upstream_finished"] = upstream_output.finished
+                meta["trailing_text_hidden"] = init_trailing
+                if self.tts_pad_embed is not None:
+                    meta["tts_pad_embed"] = self.tts_pad_embed.to(device=device, dtype=dtype)
+
+                return [
+                    StagePayload(
+                        req_id=req_id,
+                        stage_id=self.target_stage_id,
+                        chunk_idx=0,
+                        is_finished=upstream_output.finished,
+                        tensors={"inputs_embeds": inputs_embeds},
+                        metadata=meta,
+                    )
+                ]
+
+            # 后续 Decode 步：将本步新字的 hidden 实时投影成提词器增量块
+            parts: list[torch.Tensor] = []
+            if hidden is not None:
+                parts.append(self.proj(hidden.to(device=device, dtype=dtype)))
+            if upstream_output.finished and self.tts_eos_embed is not None:
+                parts.append(self.tts_eos_embed.to(device=device, dtype=dtype))
+
+            if not parts and not upstream_output.finished:
+                return []
+
+            chunk_idx = state.chunk_idx
+            state.chunk_idx += 1
+            tensors: dict[str, torch.Tensor] = {}
+            if parts:
+                tensors["trailing_text_chunk"] = torch.cat(parts, dim=0)
+
+            return [
+                StagePayload(
+                    req_id=req_id,
+                    stage_id=self.target_stage_id,
+                    chunk_idx=chunk_idx,
+                    is_finished=upstream_output.finished,
+                    tensors=tensors,
+                    metadata=dict(upstream_output.payload.metadata),
+                )
+            ]
+
+        # ==================== 同步整包分支（等 Thinker 全部完成再交接） ====================
         if hidden is not None:
             if state.prefill_hidden is None:
                 state.prefill_hidden = hidden
             else:
                 state.decode_hiddens.append(hidden)
-        state.output_token_ids.extend(upstream_output.payload.token_ids)
 
-        # Thinker -> Talker 需拿到完整条件上下文后再启动 Talker Prefill
-        if not upstream_output.finished:
+        if not upstream_output.finished or state.prefill_hidden is None:
             return []
 
-        if state.prefill_hidden is None:
-            return []
+        inputs_embeds = self._build_prefill_embeds(state.prefill_hidden, device, dtype)
 
-        device = next(self.proj.parameters()).device
-        dtype = next(self.proj.parameters()).dtype
-
-        # 1. 将 Thinker Prefill 隐藏状态投影到 Talker 维度 [P, H_talker]
-        prefill_proj = self.proj(state.prefill_hidden.to(device=device, dtype=dtype))
-
-        # 2. 末尾拼接 codec_bos（8293）作为 Talker 开始发声的引导位（embed_tokens 输出 2048 维需先投影到 896）
-        bos_id = torch.tensor([TALKER_CODEC_START_TOKEN_ID], dtype=torch.long, device=device)
-        bos_embed = self.proj(self.talker_embed_tokens(bos_id).to(dtype=dtype))
-        if self.tts_bos_embed is not None:
-            bos_embed = bos_embed + self.tts_bos_embed.to(device=device, dtype=dtype)
-
-        inputs_embeds = torch.cat([prefill_proj, bos_embed], dim=0)
-
-        # 3. 将 Thinker Decode 阶段逐 token 的隐藏状态投影，作为 Talker Decode 的文本引导流
         trailing_parts: list[torch.Tensor] = []
         if state.decode_hiddens:
             dec_cat = torch.cat(state.decode_hiddens, dim=0).to(device=device, dtype=dtype)
@@ -97,7 +167,9 @@ class Qwen25Thinker2TalkerProcessor(BaseStageInputProcessor):
         if self.tts_eos_embed is not None:
             trailing_parts.append(self.tts_eos_embed.to(device=device, dtype=dtype))
         trailing_text_hidden = (
-            torch.cat(trailing_parts, dim=0) if trailing_parts else torch.empty((0, inputs_embeds.shape[-1]), device=device, dtype=dtype)
+            torch.cat(trailing_parts, dim=0)
+            if trailing_parts
+            else torch.empty((0, inputs_embeds.shape[-1]), device=device, dtype=dtype)
         )
 
         meta = dict(upstream_output.payload.metadata)

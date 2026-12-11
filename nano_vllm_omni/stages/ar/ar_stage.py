@@ -73,11 +73,34 @@ class ARStage(BaseStage):
         self._step_counters[payload.req_id] = 0
         self.scheduler.add(seq)
 
+    def update_request(self, payload: StagePayload) -> None:
+        """在 async_chunk 模式下，向运行中的序列追加上游新吐出的条件向量（如 Thinker 逐字提词器）。"""
+        seq = self.scheduler.get_sequence(payload.req_id)
+        if seq is None:
+            return
+
+        chunk = payload.tensors.get("trailing_text_chunk")
+        if isinstance(chunk, torch.Tensor) and chunk.shape[0] > 0:
+            existing = seq.metadata.get("trailing_text_hidden")
+            if isinstance(existing, torch.Tensor) and existing.shape[0] > 0:
+                seq.metadata["trailing_text_hidden"] = torch.cat(
+                    [existing, chunk.to(device=existing.device, dtype=existing.dtype)],
+                    dim=0,
+                )
+            else:
+                seq.metadata["trailing_text_hidden"] = chunk
+
+        if payload.is_finished:
+            seq.metadata["upstream_finished"] = True
+
     def step(self) -> list[StageOutput]:
         if not self.scheduler.has_pending():
             return []
 
         seqs, is_prefill = self.scheduler.schedule()
+        if not seqs:
+            # 所有活跃序列均在等待上游流式新块，本轮跳过执行
+            return []
         token_ids, aux_list = self.model_runner.run(seqs, is_prefill)
         if len(token_ids) != len(seqs) or len(aux_list) != len(seqs):
             raise RuntimeError(
