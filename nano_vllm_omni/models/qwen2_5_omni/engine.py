@@ -26,6 +26,16 @@ from nano_vllm_omni.stages.gen_stage import GenStage
 
 
 @dataclass
+class OmniRequest:
+    """面向用户的全模态请求：支持文本、图像（PIL/ndarray）与音频（16kHz 1D ndarray）混合输入。"""
+
+    prompt: str
+    images: list[Any] | None = None
+    audios: list[Any] | None = None
+    speaker: str = "Chelsie"
+
+
+@dataclass
 class GenerationResult:
     """单条全模态请求的生成结果与性能指标。"""
 
@@ -85,6 +95,15 @@ class Qwen25OmniEngine:
             "language_model",
             self.hf_model.thinker.model,
         )
+        thinker_full_cfg = self.hf_model.config.thinker_config
+        image_token_id = (
+            getattr(thinker_full_cfg, "image_token_index", None)
+            or getattr(thinker_full_cfg, "image_token_id", 151655)
+        )
+        audio_token_id = (
+            getattr(thinker_full_cfg, "audio_token_index", None)
+            or getattr(thinker_full_cfg, "audio_token_id", 151646)
+        )
         thinker_backend = HFQwen25PagedBackend(
             backbone=thinker_backbone,
             lm_head=self.hf_model.thinker.lm_head,
@@ -94,6 +113,10 @@ class Qwen25OmniEngine:
             head_dim=thinker_cfg.hidden_size // thinker_cfg.num_attention_heads,
             mrope_section=thinker_mrope,
             emit_aux_hidden=True,
+            image_token_id=int(image_token_id),
+            audio_token_id=int(audio_token_id),
+            image_encoder_fn=self._encode_images,
+            audio_encoder_fn=self._encode_audios,
         )
         self.stage0 = ARStage(
             config=s0_cfg,
@@ -219,7 +242,69 @@ class Qwen25OmniEngine:
             )
         return outputs
 
-    def _build_prompt_ids(self, prompt: str) -> list[int]:
+    @torch.inference_mode()
+    def _encode_images(self, mm_data: dict[str, Any]) -> torch.Tensor:
+        """调用 Thinker 的视觉编码器，返回展平后的视觉特征 [N_img, H_thinker]。"""
+        pixel_values = mm_data["pixel_values"].to(self.device, self.dtype)
+        grid_thw = mm_data["image_grid_thw"].to(self.device)
+        thinker_model = self.hf_model.thinker.model
+        if hasattr(self.hf_model.thinker, "get_image_features"):
+            out = self.hf_model.thinker.get_image_features(pixel_values, grid_thw)
+        elif hasattr(thinker_model, "get_image_features"):
+            out = thinker_model.get_image_features(pixel_values, grid_thw)
+        else:
+            out = thinker_model.visual(pixel_values, grid_thw=grid_thw)
+
+        if hasattr(out, "pooler_output") and out.pooler_output is not None:
+            out = out.pooler_output
+        if isinstance(out, (tuple, list)):
+            return torch.cat([t.reshape(-1, t.shape[-1]) for t in out], dim=0)
+        return out.reshape(-1, out.shape[-1])
+
+    @torch.inference_mode()
+    def _encode_audios(self, mm_data: dict[str, Any]) -> torch.Tensor:
+        """调用 Thinker 的音频编码器，返回展平后的音频特征 [N_aud, H_thinker]。"""
+        input_features = mm_data["input_features"].to(self.device, self.dtype)
+        feat_mask = mm_data.get("feature_attention_mask")
+        feat_lengths = feat_mask.sum(-1).to(self.device) if feat_mask is not None else None
+        thinker_model = self.hf_model.thinker.model
+
+        if hasattr(self.hf_model.thinker, "get_audio_features"):
+            out = self.hf_model.thinker.get_audio_features(
+                input_features,
+                feature_attention_mask=feat_mask.to(self.device) if feat_mask is not None else None,
+                audio_feature_lengths=feat_lengths,
+            )
+        elif hasattr(thinker_model, "get_audio_features"):
+            out = thinker_model.get_audio_features(
+                input_features,
+                feature_attention_mask=feat_mask.to(self.device) if feat_mask is not None else None,
+                audio_feature_lengths=feat_lengths,
+            )
+        else:
+            out = thinker_model.audio_tower(input_features)
+
+        if hasattr(out, "pooler_output") and out.pooler_output is not None:
+            out = out.pooler_output
+        if hasattr(out, "last_hidden_state"):
+            out = out.last_hidden_state
+        if isinstance(out, (tuple, list)):
+            return torch.cat([t.reshape(-1, t.shape[-1]) for t in out], dim=0)
+        return out.reshape(-1, out.shape[-1])
+
+    def _build_multimodal_inputs(
+        self, req: OmniRequest
+    ) -> tuple[list[int], dict[str, Any] | None]:
+        """构造对话模板并调用 HF Processor 生成 token_ids 与多模态特征张量。"""
+        user_content: list[dict[str, Any]] = []
+        if req.images:
+            for img in req.images:
+                user_content.append({"type": "image", "image": img})
+        if req.audios:
+            for aud in req.audios:
+                user_content.append({"type": "audio", "audio": aud})
+        user_content.append({"type": "text", "text": req.prompt})
+
         conversation = [
             {
                 "role": "system",
@@ -234,70 +319,118 @@ class Qwen25OmniEngine:
                     }
                 ],
             },
-            {"role": "user", "content": [{"type": "text", "text": prompt}]},
+            {"role": "user", "content": user_content},
         ]
         text = self.hf_processor.apply_chat_template(
             conversation, add_generation_prompt=True, tokenize=False
         )
-        encoded = self.hf_processor(text=text, return_tensors="pt")
-        return encoded["input_ids"][0].tolist()
+        proc_kwargs: dict[str, Any] = {"text": text, "return_tensors": "pt"}
+        if req.images:
+            proc_kwargs["images"] = req.images
+        if req.audios:
+            proc_kwargs["audio"] = req.audios
 
-    def generate(self, prompt: str, speaker: str = "Chelsie") -> GenerationResult:
-        """同步提交单条文本请求，驱动 3-Stage 流水线并统计 TTFT / TTFP / E2EL / RTF。"""
-        self._req_counter += 1
-        req_id = f"req-{self._req_counter}"
-        prompt_ids = self._build_prompt_ids(prompt)
+        encoded = self.hf_processor(**proc_kwargs)
+        token_ids = encoded["input_ids"][0].tolist()
 
-        self.orchestrator.submit(
-            StagePayload(
-                req_id=req_id,
-                stage_id=0,
-                token_ids=prompt_ids,
-                metadata={"speaker": speaker},
+        mm_keys = ("pixel_values", "image_grid_thw", "input_features", "feature_attention_mask")
+        mm_data = {k: encoded[k] for k in mm_keys if k in encoded and encoded[k] is not None}
+        return token_ids, (mm_data or None)
+
+    def generate_batch(self, requests: list[OmniRequest]) -> list[GenerationResult]:
+        """并发提交多条全模态请求，通过 Continuous Batching 统一推进 3-Stage 流水线。"""
+        if not requests:
+            return []
+
+        req_ids: list[str] = []
+        text_tokens: dict[str, list[int]] = {}
+        audio_chunks: dict[str, list[torch.Tensor]] = {}
+        ttft_map: dict[str, float | None] = {}
+        ttfp_map: dict[str, float | None] = {}
+        finish_map: dict[str, float | None] = {}
+
+        for req in requests:
+            self._req_counter += 1
+            req_id = f"req-{self._req_counter}"
+            req_ids.append(req_id)
+            text_tokens[req_id] = []
+            audio_chunks[req_id] = []
+            ttft_map[req_id] = None
+            ttfp_map[req_id] = None
+            finish_map[req_id] = None
+
+            prompt_ids, mm_data = self._build_multimodal_inputs(req)
+            self.orchestrator.submit(
+                StagePayload(
+                    req_id=req_id,
+                    stage_id=0,
+                    token_ids=prompt_ids,
+                    multi_modal_data=mm_data,
+                    metadata={"speaker": req.speaker},
+                )
             )
-        )
-
-        text_tokens: list[int] = []
-        audio_chunks: list[torch.Tensor] = []
-        ttft_s: float | None = None
-        ttfp_s: float | None = None
 
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         t0 = time.perf_counter()
 
         for out in self.orchestrator.run_until_complete():
-            if out.req_id != req_id:
+            rid = out.req_id
+            if rid not in text_tokens:
                 continue
             now = time.perf_counter() - t0
             if out.modality == "text":
-                if ttft_s is None:
-                    ttft_s = now
-                text_tokens.extend(out.token_ids)
-            elif out.modality == "audio" and out.audio is not None and out.audio.numel() > 0:
-                if ttfp_s is None:
-                    ttfp_s = now
-                audio_chunks.append(out.audio)
+                if ttft_map[rid] is None:
+                    ttft_map[rid] = now
+                text_tokens[rid].extend(out.token_ids)
+            elif out.modality == "audio":
+                if out.audio is not None and out.audio.numel() > 0:
+                    if ttfp_map[rid] is None:
+                        ttfp_map[rid] = now
+                    audio_chunks[rid].append(out.audio)
+                if out.finished:
+                    finish_map[rid] = now
 
         if self.device.type == "cuda":
             torch.cuda.synchronize()
-        e2e_s = time.perf_counter() - t0
+        total_s = time.perf_counter() - t0
 
-        full_audio = torch.cat(audio_chunks, dim=0) if audio_chunks else torch.zeros(0)
-        duration_s = full_audio.numel() / 24000.0
-        rtf = e2e_s / duration_s if duration_s > 0 else float("inf")
-        decoded_text = self.hf_processor.tokenizer.decode(
-            text_tokens, skip_special_tokens=True
-        )
+        results: list[GenerationResult] = []
+        for rid in req_ids:
+            e2e_s = finish_map[rid] or total_s
+            full_audio = (
+                torch.cat(audio_chunks[rid], dim=0)
+                if audio_chunks[rid]
+                else torch.zeros(0)
+            )
+            duration_s = full_audio.numel() / 24000.0
+            rtf = e2e_s / duration_s if duration_s > 0 else float("inf")
+            decoded_text = self.hf_processor.tokenizer.decode(
+                text_tokens[rid], skip_special_tokens=True
+            )
+            results.append(
+                GenerationResult(
+                    req_id=rid,
+                    text=decoded_text,
+                    text_token_ids=text_tokens[rid],
+                    audio=full_audio,
+                    sample_rate=24000,
+                    ttft_s=ttft_map[rid] or e2e_s,
+                    ttfp_s=ttfp_map[rid] or e2e_s,
+                    e2e_s=e2e_s,
+                    rtf=rtf,
+                )
+            )
+        return results
 
-        return GenerationResult(
-            req_id=req_id,
-            text=decoded_text,
-            text_token_ids=text_tokens,
-            audio=full_audio,
-            sample_rate=24000,
-            ttft_s=ttft_s or e2e_s,
-            ttfp_s=ttfp_s or e2e_s,
-            e2e_s=e2e_s,
-            rtf=rtf,
-        )
+    def generate(
+        self,
+        prompt: str,
+        speaker: str = "Chelsie",
+        images: list[Any] | None = None,
+        audios: list[Any] | None = None,
+    ) -> GenerationResult:
+        """提交单条全模态请求（文本 / 图文 / 语音混合），驱动 3-Stage 流水线。"""
+        return self.generate_batch(
+            [OmniRequest(prompt=prompt, images=images, audios=audios, speaker=speaker)]
+        )[0]

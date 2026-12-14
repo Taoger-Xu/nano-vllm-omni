@@ -82,16 +82,25 @@ class BlockManager:
         """判断当前空闲块数量是否足以满足整条序列的 Prefill 分配。"""
         return len(self.free_block_ids) >= seq.num_blocks
 
+    def _use_prefix_cache(self, seq: OmniSequence) -> bool:
+        """仅对纯 token 序列启用前缀哈希（多模态占位符或连续 embedding 不参与 token 哈希）。"""
+        return (
+            self.enable_prefix_caching
+            and seq.multi_modal_data is None
+            and seq.inputs_embeds is None
+        )
+
     def allocate(self, seq: OmniSequence) -> None:
         """为进入 Prefill 的序列分配物理块表（开启前缀缓存时自动复用命中块）。"""
         assert not seq.block_table
+        use_cache = self._use_prefix_cache(seq)
         h = -1
-        cache_miss = not self.enable_prefix_caching
+        cache_miss = not use_cache
 
         for i in range(seq.num_blocks):
             token_ids = seq.block(i)
             is_full_block = len(token_ids) == self.block_size
-            if self.enable_prefix_caching and is_full_block:
+            if use_cache and is_full_block:
                 h = self.compute_hash(token_ids, h)
             else:
                 h = -1
@@ -114,7 +123,7 @@ class BlockManager:
                     # 已归还到空闲队列但尚未被覆写：从空闲队列中“复活”复用
                     block = self._allocate_block(block_id)
 
-            if self.enable_prefix_caching and h != -1:
+            if use_cache and h != -1:
                 block.update(h, token_ids)
                 self.hash_to_block_id[h] = block_id
             seq.block_table.append(block_id)
@@ -136,19 +145,20 @@ class BlockManager:
 
     def may_append(self, seq: OmniSequence) -> None:
         """根据当前序列长度处理 Decode 步的 3 种块边界情况。"""
+        use_cache = self._use_prefix_cache(seq)
         block_table = seq.block_table
         last_block = self.blocks[block_table[-1]]
 
         if len(seq) % self.block_size == 1:
             # 上一块已填满，新开 1 个物理块
-            if self.enable_prefix_caching:
+            if use_cache:
                 assert last_block.hash != -1
             block_id = self.free_block_ids[0]
             self._allocate_block(block_id)
             block_table.append(block_id)
         elif len(seq) % self.block_size == 0:
             # 当前最后一块刚好被本步新 token 填满：登记链式前缀哈希供后续复用
-            if self.enable_prefix_caching:
+            if use_cache:
                 assert last_block.hash == -1
                 token_ids = seq.block(seq.num_blocks - 1)
                 prefix = self.blocks[block_table[-2]].hash if len(block_table) > 1 else -1
@@ -157,5 +167,5 @@ class BlockManager:
                 self.hash_to_block_id[h] = last_block.block_id
         else:
             # 仍在向未满的当前块写入，无需分配新块也不登记哈希
-            if self.enable_prefix_caching:
+            if use_cache:
                 assert last_block.hash == -1

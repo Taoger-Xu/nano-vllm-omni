@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import torch
@@ -72,6 +73,10 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
         mrope_section: list[int] | None = None,
         emit_aux_hidden: bool = False,
         input_proj: nn.Module | None = None,
+        image_token_id: int | None = None,
+        audio_token_id: int | None = None,
+        image_encoder_fn: Callable[[dict[str, Any]], torch.Tensor] | None = None,
+        audio_encoder_fn: Callable[[dict[str, Any]], torch.Tensor] | None = None,
     ) -> None:
         self.backbone = backbone
         self.lm_head = lm_head
@@ -82,6 +87,10 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
         self.mrope_section = mrope_section
         self.emit_aux_hidden = emit_aux_hidden
         self.input_proj = input_proj
+        self.image_token_id = image_token_id
+        self.audio_token_id = audio_token_id
+        self.image_encoder_fn = image_encoder_fn
+        self.audio_encoder_fn = audio_encoder_fn
 
         self.embed_tokens: nn.Module = backbone.embed_tokens
         self.layers: nn.ModuleList = backbone.layers
@@ -95,6 +104,52 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
     @property
     def dtype(self) -> torch.dtype:
         return next(self.embed_tokens.parameters()).dtype
+
+    def _fuse_multimodal_embeds(
+        self,
+        toks: torch.Tensor,
+        emb: torch.Tensor,
+        mm_data: dict[str, Any],
+    ) -> torch.Tensor:
+        """将视觉/音频 Encoder 产出的特征向量原地覆盖写入对应的占位符位置。"""
+        fused = emb.clone()
+        hidden_size = fused.shape[-1]
+
+        if (
+            self.image_encoder_fn is not None
+            and self.image_token_id is not None
+            and mm_data.get("pixel_values") is not None
+        ):
+            img_embeds = self.image_encoder_fn(mm_data)
+            img_embeds = img_embeds.reshape(-1, hidden_size).to(
+                device=self.device, dtype=self.dtype
+            )
+            img_mask = toks == self.image_token_id
+            num_placeholders = int(img_mask.sum().item())
+            if num_placeholders != img_embeds.shape[0]:
+                raise ValueError(
+                    f"图像占位符数量 ({num_placeholders}) 与视觉特征长度 ({img_embeds.shape[0]}) 不一致"
+                )
+            fused[img_mask] = img_embeds
+
+        if (
+            self.audio_encoder_fn is not None
+            and self.audio_token_id is not None
+            and mm_data.get("input_features") is not None
+        ):
+            aud_embeds = self.audio_encoder_fn(mm_data)
+            aud_embeds = aud_embeds.reshape(-1, hidden_size).to(
+                device=self.device, dtype=self.dtype
+            )
+            aud_mask = toks == self.audio_token_id
+            num_placeholders = int(aud_mask.sum().item())
+            if num_placeholders != aud_embeds.shape[0]:
+                raise ValueError(
+                    f"音频占位符数量 ({num_placeholders}) 与音频特征长度 ({aud_embeds.shape[0]}) 不一致"
+                )
+            fused[aud_mask] = aud_embeds
+
+        return fused
 
     def embed_inputs(
         self,
@@ -117,6 +172,8 @@ class HFQwen25PagedBackend(BasePagedDecoderBackend):
                         seq.token_ids[start:end], dtype=torch.long, device=self.device
                     )
                     emb = self.embed_tokens(toks)
+                    if seq.multi_modal_data:
+                        emb = self._fuse_multimodal_embeds(toks, emb, seq.multi_modal_data)
                 pos = torch.arange(start, end, dtype=torch.long, device=self.device)
             else:
                 q_len = 1
