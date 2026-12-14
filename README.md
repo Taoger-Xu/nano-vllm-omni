@@ -18,6 +18,7 @@
 
 ## 文档索引
 
+- [Qwen2.5-Omni-3B 架构拆解与接入指南（docs/Qwen2.5-Omni-3B.md）](docs/Qwen2.5-Omni-3B.md)：模型整体架构图、单请求张量维度变化、6 层正交抽象映射与 5 步新模型接入指南。
 - [核心概念与架构复盘（docs/review.md）](docs/review.md)：从纯文本 LLM 到 Omni 模型的 4 步拆解、Stage 抽象动机、4 并发请求生命周期与维度变化速查。
 - [架构设计（docs/architecture.md）](docs/architecture.md)：设计边界、核心抽象、数据流图与 RTX 5090 显存预算规划。
 - [核心接口签名（docs/interfaces.md）](docs/interfaces.md)：M0 冻结的 `PipelineConfig`、`StagePayload`、`BaseStage`、PagedAttention `ARStage` 与 `Orchestrator` 接口契约。
