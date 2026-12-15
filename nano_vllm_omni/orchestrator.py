@@ -94,6 +94,8 @@ class Orchestrator:
             audio=p.tensors.get("audio.waveform"),
             sample_rate=p.metadata.get("sample_rate"),
             image=p.tensors.get("image") if "image" in p.tensors else p.metadata.get("image"),
+            video=p.tensors.get("video"),
+            fps=p.metadata.get("fps"),
             token_ids=list(p.token_ids),
             chunk_idx=p.chunk_idx,
             finished=stage_output.finished,

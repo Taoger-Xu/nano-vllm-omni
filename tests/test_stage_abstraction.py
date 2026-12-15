@@ -265,3 +265,66 @@ def test_abort_clears_all_stages() -> None:
 
     assert not orch.has_pending()
     assert list(orch.run_until_complete()) == []
+
+
+def test_diffusion_video_output_with_timesteps_and_generator() -> None:
+    """验证 DiffusionRequestState.timesteps/generator 与 OmniOutput.video/fps 全链路透传。"""
+    cfg = PipelineConfig(
+        model_path="dummy/lingbot-video-1.3b",
+        model_arch="DummyVideoDiT",
+        stages=(
+            StageConfig(
+                stage_id=0,
+                model_stage="video_dit",
+                execution_type=StageExecutionType.DIFFUSION,
+                input_sources=(),
+                final_output=True,
+                final_output_type="video",
+            ),
+        ),
+    )
+
+    observed_timesteps: list[float] = []
+
+    def prepare_fn(state: DiffusionRequestState) -> None:
+        state.generator = torch.Generator().manual_seed(42)
+        state.timesteps = torch.tensor([1000.0, 500.0, 250.0], dtype=torch.float32)
+        state.latents = torch.randn((1, 4, 3, 4, 4), generator=state.generator)
+
+    def denoise_step_fn(batch: list[DiffusionRequestState]) -> None:
+        for state in batch:
+            t = state.current_timestep
+            assert t is not None
+            observed_timesteps.append(float(t.item()))
+            assert state.latents is not None
+            state.latents = state.latents * 0.5
+
+    def decode_fn(state: DiffusionRequestState) -> StagePayload:
+        assert state.latents is not None
+        frames = torch.zeros((9, 16, 16, 3), dtype=torch.float32)
+        return StagePayload(
+            req_id=state.req_id,
+            stage_id=0,
+            is_finished=True,
+            tensors={"video": frames},
+            metadata={"fps": 24},
+        )
+
+    stage = DiffusionStage(
+        cfg.get_stage(0),
+        prepare_fn=prepare_fn,
+        denoise_step_fn=denoise_step_fn,
+        decode_fn=decode_fn,
+        default_num_steps=3,
+    )
+    orch = Orchestrator(cfg, stages={0: stage})
+    orch.submit(StagePayload(req_id="req-vid", stage_id=0, metadata={"num_inference_steps": 3}))
+
+    outputs = list(orch.run_until_complete())
+    assert len(outputs) == 1
+    out = outputs[0]
+    assert out.modality == "video"
+    assert out.finished is True
+    assert out.fps == 24
+    assert out.video is not None and out.video.shape == (9, 16, 16, 3)
+    assert observed_timesteps == [1000.0, 500.0, 250.0]

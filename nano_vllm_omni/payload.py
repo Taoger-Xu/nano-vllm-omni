@@ -45,11 +45,13 @@ class OmniOutput:
     """Orchestrator 向用户返回的多模态输出结果。"""
 
     req_id: str
-    modality: str  # 输出模态："text" / "audio" / "image"
+    modality: str  # 输出模态："text" / "audio" / "image" / "video"
     text: str | None = None
     audio: torch.Tensor | None = None
     sample_rate: int | None = None
     image: Any | None = None
+    video: torch.Tensor | None = None
+    fps: int | None = None
     token_ids: list[int] = field(default_factory=list)
     chunk_idx: int = 0
     finished: bool = False

@@ -23,7 +23,16 @@ class DiffusionRequestState:
     num_steps: int
     current_step: int = 0
     latents: torch.Tensor | None = None
+    timesteps: torch.Tensor | None = None
+    generator: torch.Generator | None = None
     conditioning: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def current_timestep(self) -> torch.Tensor | None:
+        """返回当前去噪步对应的时间步张量（未设置 timesteps 时返回 None）。"""
+        if self.timesteps is None or self.current_step >= self.timesteps.shape[0]:
+            return None
+        return self.timesteps[self.current_step]
 
 
 PrepareFn = Callable[[DiffusionRequestState], None]
