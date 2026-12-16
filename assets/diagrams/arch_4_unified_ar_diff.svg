@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="590" viewBox="0 0 1320 590">
+  <defs>
+    <style>
+      .title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 26px; font-weight: 700; fill: #1E242B; }
+      .subtitle { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 16px; font-weight: 600; fill: #525C68; }
+      .panel-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 18px; font-weight: 700; fill: #1E242B; }
+      .box-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 15px; font-weight: 700; fill: #1E242B; }
+      .box-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .stage-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 14px; font-weight: 700; fill: #1E242B; }
+      .stage-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .conn-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 12.5px; font-weight: 700; fill: #1E242B; }
+      .loop-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 700; fill: #B23015; }
+      .tiny { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 600; fill: #525C68; }
+    </style>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1E242B"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#B23015"/>
+    </marker>
+    <filter id="soft-shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#000000" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1320" height="590" fill="#FFFFFF"/>
+  <text x="660.0" y="38" text-anchor="middle" class="title">Category 4: Unified Understanding + Generation (AR + Diffusion)</text>
+  <text x="660.0" y="62" text-anchor="middle" class="subtitle">Example: BAGEL / Hunyuan Image 3 / GLM-Image  |  Topology: ARStage -&gt; DiffusionStage</text>
+  <line x1="540" y1="82" x2="540" y2="568" stroke="#E5E9F0" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <text x="260" y="102" text-anchor="middle" class="panel-label">Model View: Unified MoT / AR+DiT</text>
+  <rect x="170" y="117" width="30" height="34" rx="3" fill="#F4F6F9" stroke="#1E242B" stroke-width="1.8"/>
+  <line x1="176" y1="127" x2="194" y2="127" stroke="#525C68" stroke-width="2"/>
+  <line x1="176" y1="134" x2="194" y2="134" stroke="#525C68" stroke-width="2"/>
+  <line x1="176" y1="141" x2="188" y2="141" stroke="#525C68" stroke-width="2"/>
+  <rect x="303" y="118" width="44" height="32" rx="4" fill="#EAF3FF" stroke="#1E242B" stroke-width="1.8"/>
+  <circle cx="316" cy="129" r="4" fill="#FF9F43"/>
+  <path d="M 307,146 L 319,134 L 328,142 L 336,132 L 343,146 Z" fill="#4A90E2"/>
+  <line x1="185" y1="184" x2="185" y2="158" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="325" y1="184" x2="325" y2="158" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="115" y="186" width="130" height="42" rx="4" fill="#FFF8CC" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="180.0" y="212.0" text-anchor="middle" class="stage-title">CoT Text Head</text>
+  <rect x="265" y="186" width="145" height="42" rx="4" fill="#FFC83D" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="337.5" y="212.0" text-anchor="middle" class="stage-title">2D / 3D VAE</text>
+  <rect x="278" y="236" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="303" y="236" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="328" y="236" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="353" y="236" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="378" y="236" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="55" y="264" width="385" height="42" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="2.4"/>
+  <text x="247.5" y="290.0" text-anchor="middle" class="box-title">Diffusion Expert (Bidirectional DiT)</text>
+  <path d="M 458,269 A 16,16 0 1,1 458,301" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="468" y="331" text-anchor="middle" class="loop-label">N Steps</text>
+  <rect x="88" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="112" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="136" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="160" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="240" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="264" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="288" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <rect x="312" y="314" width="18" height="18" rx="2" fill="#FCEB9A"/>
+  <text x="255" y="349" text-anchor="middle" class="tiny">Shared KV Cache / Semantic Hidden States</text>
+  <rect x="55" y="360" width="385" height="40" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="2.4"/>
+  <text x="247.5" y="385.0" text-anchor="middle" class="box-title">AR Expert (Understanding LLM, Causal)</text>
+  <rect x="86" y="410" width="19" height="19" rx="2" fill="#FFF8CC"/>
+  <rect x="111" y="410" width="19" height="19" rx="2" fill="#FFF8CC"/>
+  <rect x="136" y="410" width="19" height="19" rx="2" fill="#FFF8CC"/>
+  <rect x="208" y="410" width="19" height="19" rx="2" fill="#DCE8FF"/>
+  <rect x="233" y="410" width="19" height="19" rx="2" fill="#DCE8FF"/>
+  <rect x="258" y="410" width="19" height="19" rx="2" fill="#DCE8FF"/>
+  <rect x="330" y="410" width="19" height="19" rx="2" fill="#5CB8FF"/>
+  <rect x="355" y="410" width="19" height="19" rx="2" fill="#5CB8FF"/>
+  <rect x="380" y="410" width="19" height="19" rx="2" fill="#5CB8FF"/>
+  <rect x="60" y="438" width="118" height="48" rx="10" fill="#FFF8CC" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="119.0" y="458.0" text-anchor="middle" class="box-title">Text</text>
+  <text x="119.0" y="476.0" text-anchor="middle" class="box-sub">Tokenizer</text>
+  <rect x="196" y="438" width="118" height="48" rx="10" fill="#DCE8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="255.0" y="458.0" text-anchor="middle" class="box-title">ViT</text>
+  <text x="255.0" y="476.0" text-anchor="middle" class="box-sub">Encoder</text>
+  <rect x="332" y="438" width="118" height="48" rx="10" fill="#5CB8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="391.0" y="458.0" text-anchor="middle" class="box-title">Noise</text>
+  <text x="391.0" y="476.0" text-anchor="middle" class="box-sub">Patchify</text>
+  <line x1="119" y1="518" x2="119" y2="492" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="255" y1="518" x2="255" y2="492" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="391" y1="518" x2="391" y2="492" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="104" y="527" width="30" height="34" rx="3" fill="#F4F6F9" stroke="#1E242B" stroke-width="1.8"/>
+  <line x1="110" y1="537" x2="128" y2="537" stroke="#525C68" stroke-width="2"/>
+  <line x1="110" y1="544" x2="128" y2="544" stroke="#525C68" stroke-width="2"/>
+  <line x1="110" y1="551" x2="122" y2="551" stroke="#525C68" stroke-width="2"/>
+  <rect x="233" y="528" width="44" height="32" rx="4" fill="#EAF3FF" stroke="#1E242B" stroke-width="1.8"/>
+  <circle cx="246" cy="539" r="4" fill="#FF9F43"/>
+  <path d="M 237,556 L 249,544 L 258,552 L 266,542 L 273,556 Z" fill="#4A90E2"/>
+  <rect x="371" y="529" width="40" height="30" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="1.6"/>
+  <rect x="375" y="532" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="383" y="532" width="7" height="7" fill="#334155"/>
+  <rect x="391" y="532" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="399" y="532" width="7" height="7" fill="#334155"/>
+  <rect x="375" y="540" width="7" height="7" fill="#475569"/>
+  <rect x="383" y="540" width="7" height="7" fill="#94A3B8"/>
+  <rect x="391" y="540" width="7" height="7" fill="#475569"/>
+  <rect x="399" y="540" width="7" height="7" fill="#94A3B8"/>
+  <rect x="375" y="548" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="383" y="548" width="7" height="7" fill="#64748B"/>
+  <rect x="391" y="548" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="399" y="548" width="7" height="7" fill="#64748B"/>
+  <text x="930" y="102" text-anchor="middle" class="panel-label">nano-vllm-omni Execution View</text>
+  <rect x="1035" y="116" width="155" height="32" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1112.5" y="137.0" text-anchor="middle" class="stage-sub">UnifiedRequest</text>
+  <rect x="670" y="116" width="150" height="32" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="745.0" y="137.0" text-anchor="middle" class="stage-sub">Input Processor</text>
+  <path d="M 1035,132 L 822,132" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <path d="M 745,148 L 745,176" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="630" y="178" width="230" height="136" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="745.0" y="200" text-anchor="middle" class="stage-title">Stage 0: ARStage (Understand)</text>
+  <rect x="644" y="210" width="202" height="92" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="745.0" y="230" text-anchor="middle" class="stage-sub">ARModelRunner (MoT)</text>
+  <rect x="656" y="238" width="178" height="56" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="745.0" y="262.0" text-anchor="middle" class="stage-sub">PagedKVCache (Causal)</text>
+  <text x="745.0" y="280.0" text-anchor="middle" class="tiny">Hybrid Attention Mask</text>
+  <path d="M 610,266 A 20,20 0 1,1 610,226" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="592" y="290" text-anchor="middle" class="loop-label">AR Decode</text>
+  <rect x="643" y="348" width="204" height="44" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="745.0" y="366.0" text-anchor="middle" class="stage-sub">KV / Hidden Bridge</text>
+  <text x="745.0" y="384.0" text-anchor="middle" class="tiny">Export Context to DiT</text>
+  <path d="M 745,314 L 745,346" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="990" y="178" width="230" height="136" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="1105.0" y="200" text-anchor="middle" class="stage-title">Stage 1: DiffusionStage (Gen)</text>
+  <rect x="1004" y="210" width="202" height="92" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="1105.0" y="230" text-anchor="middle" class="stage-sub">denoise_step_fn</text>
+  <rect x="1016" y="238" width="178" height="56" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="1105.0" y="262.0" text-anchor="middle" class="stage-sub">DiT Expert + Shared KV</text>
+  <text x="1105.0" y="280.0" text-anchor="middle" class="tiny">CFG + Flow Scheduler</text>
+  <path d="M 1240,226 A 20,20 0 1,1 1240,266" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="1254" y="296" text-anchor="middle" class="loop-label">N Steps</text>
+  <path d="M 847,370 L 924,370 L 924,246 L 988,246" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <text x="924" y="398" text-anchor="middle" class="conn-label">Connector</text>
+  <text x="924" y="413" text-anchor="middle" class="tiny">(KV / Hidden)</text>
+  <rect x="1002" y="348" width="206" height="44" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1105.0" y="366.0" text-anchor="middle" class="stage-sub">decode_fn (2D / 3D VAE)</text>
+  <text x="1105.0" y="384.0" text-anchor="middle" class="tiny">Render Image / 3D Asset</text>
+  <path d="M 1105,314 L 1105,346" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="805" y="476" width="240" height="62" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="925.0" y="503.0" text-anchor="middle" class="stage-title">OmniOutput</text>
+  <text x="925.0" y="521.0" text-anchor="middle" class="tiny">CoT Text + Image / 3D</text>
+  <path d="M 1105,392 L 1105,507 L 1047,507" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <path d="M 745,392 L 745,507 L 803,507" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+</svg>

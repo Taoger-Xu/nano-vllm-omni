@@ -9,3 +9,8 @@ build/
 *.wav
 *.png
 !assets/*.png
+!assets/**/*.png
+!docs/public/**/*.png
+node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/

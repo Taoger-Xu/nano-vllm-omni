@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="590" viewBox="0 0 1320 590">
+  <defs>
+    <style>
+      .title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 26px; font-weight: 700; fill: #1E242B; }
+      .subtitle { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 16px; font-weight: 600; fill: #525C68; }
+      .panel-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 18px; font-weight: 700; fill: #1E242B; }
+      .box-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 15px; font-weight: 700; fill: #1E242B; }
+      .box-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .stage-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 14px; font-weight: 700; fill: #1E242B; }
+      .stage-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .conn-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 12.5px; font-weight: 700; fill: #1E242B; }
+      .loop-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 700; fill: #B23015; }
+      .tiny { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 600; fill: #525C68; }
+    </style>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1E242B"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#B23015"/>
+    </marker>
+    <filter id="soft-shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#000000" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1320" height="590" fill="#FFFFFF"/>
+  <text x="660.0" y="38" text-anchor="middle" class="title">Category 3: 3D Video &amp; Audio-Video Diffusion</text>
+  <text x="660.0" y="62" text-anchor="middle" class="subtitle">Example: LingBot-Video-1.3B / Wan / MiniMax-H3  |  Topology: DiffusionStage (5D Latents)</text>
+  <line x1="540" y1="82" x2="540" y2="568" stroke="#E5E9F0" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <text x="260" y="102" text-anchor="middle" class="panel-label">Model View: LingBot-Video-1.3B</text>
+  <rect x="228" y="118" width="64" height="32" rx="4" fill="#2B333E" stroke="#1E242B" stroke-width="1.6"/>
+  <rect x="234" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <rect x="253" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <rect x="272" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <line x1="260" y1="184" x2="260" y2="156" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="120" y="186" width="280" height="44" rx="4" fill="#FFC83D" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="260.0" y="213.0" text-anchor="middle" class="box-title">3D Video VAE (AutoencoderKLWan)</text>
+  <rect x="145" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="170" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="195" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="220" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="245" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="270" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="295" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="320" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="345" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="55" y="270" width="385" height="52" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="2.4"/>
+  <text x="247.5" y="292.0" text-anchor="middle" class="box-title">3D Single-Stream MMDiT (24L, 2048d)</text>
+  <text x="247.5" y="310.0" text-anchor="middle" class="tiny">3D Complex RoPE + FP32 AdaLN-Zero + CFG</text>
+  <path d="M 458,278 A 18,18 0 1,1 458,314" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="470" y="344" text-anchor="middle" class="loop-label">N Steps</text>
+  <rect x="86" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="112" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="138" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="164" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="266" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="292" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="318" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="344" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="370" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="396" y="336" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="60" y="374" width="175" height="60" rx="10" fill="#FFF8CC" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="147.5" y="400.0" text-anchor="middle" class="box-title">Qwen3-VL Encoder</text>
+  <text x="147.5" y="418.0" text-anchor="middle" class="tiny">Prompt Template + Crop</text>
+  <rect x="255" y="374" width="195" height="60" rx="10" fill="#5CB8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="352.5" y="400.0" text-anchor="middle" class="box-title">3D Patchify (1x2x2)</text>
+  <text x="352.5" y="418.0" text-anchor="middle" class="tiny">5D [B, 16, F&#x27;, H&#x27;, W&#x27;]</text>
+  <line x1="147" y1="476" x2="147" y2="440" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="352" y1="476" x2="352" y2="440" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="132" y="488" width="30" height="34" rx="3" fill="#F4F6F9" stroke="#1E242B" stroke-width="1.8"/>
+  <line x1="138" y1="498" x2="156" y2="498" stroke="#525C68" stroke-width="2"/>
+  <line x1="138" y1="505" x2="156" y2="505" stroke="#525C68" stroke-width="2"/>
+  <line x1="138" y1="512" x2="150" y2="512" stroke="#525C68" stroke-width="2"/>
+  <text x="147" y="540" text-anchor="middle" class="tiny">Prompt (+ Ref)</text>
+  <rect x="332" y="490" width="40" height="30" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="1.6"/>
+  <rect x="336" y="493" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="344" y="493" width="7" height="7" fill="#334155"/>
+  <rect x="352" y="493" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="360" y="493" width="7" height="7" fill="#334155"/>
+  <rect x="336" y="501" width="7" height="7" fill="#475569"/>
+  <rect x="344" y="501" width="7" height="7" fill="#94A3B8"/>
+  <rect x="352" y="501" width="7" height="7" fill="#475569"/>
+  <rect x="360" y="501" width="7" height="7" fill="#94A3B8"/>
+  <rect x="336" y="509" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="344" y="509" width="7" height="7" fill="#64748B"/>
+  <rect x="352" y="509" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="360" y="509" width="7" height="7" fill="#64748B"/>
+  <text x="352" y="540" text-anchor="middle" class="tiny">5D Spatiotemporal Noise</text>
+  <text x="930" y="102" text-anchor="middle" class="panel-label">nano-vllm-omni Execution View</text>
+  <rect x="1045" y="118" width="205" height="36" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1147.5" y="141.0" text-anchor="middle" class="stage-sub">LingBotVideoRequest</text>
+  <rect x="610" y="116" width="285" height="48" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="752.5" y="136.0" text-anchor="middle" class="stage-sub">prepare_fn(state)</text>
+  <text x="752.5" y="154.0" text-anchor="middle" class="tiny">Qwen3-VL -&gt; Offload + Init 5D Latents</text>
+  <path d="M 1045,136 L 897,136" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <path d="M 752,164 L 752,202" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="605" y="204" width="295" height="156" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="752.5" y="226" text-anchor="middle" class="stage-title">Stage 0: DiffusionStage</text>
+  <rect x="619" y="236" width="267" height="112" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="752.5" y="256" text-anchor="middle" class="stage-sub">denoise_step_fn(active_batch)</text>
+  <rect x="631" y="264" width="243" height="76" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="752.5" y="298.0" text-anchor="middle" class="stage-sub">LingBotVideoTransformer3D (BF16)</text>
+  <text x="752.5" y="316.0" text-anchor="middle" class="tiny">FP32 Guard + CFG + Flow Scheduler</text>
+  <path d="M 924,258 A 24,24 0 1,1 924,306" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="942" y="336" text-anchor="middle" class="loop-label">step() x N</text>
+  <rect x="610" y="404" width="285" height="48" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="752.5" y="424.0" text-anchor="middle" class="stage-sub">decode_fn(state)</text>
+  <text x="752.5" y="442.0" text-anchor="middle" class="tiny">Offload DiT -&gt; Wan 3D VAE -&gt; [F,H,W,3]</text>
+  <path d="M 752,360 L 752,402" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="1035" y="398" width="215" height="60" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1142.5" y="424.0" text-anchor="middle" class="stage-title">OmniOutput</text>
+  <text x="1142.5" y="442.0" text-anchor="middle" class="tiny">video: [F, H, W, 3] + fps</text>
+  <path d="M 895,428 L 1033,428" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <text x="965" y="417" text-anchor="middle" class="tiny">StageOutput</text>
+  <rect x="1035" y="216" width="215" height="132" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <text x="1142.5" y="251.0" text-anchor="middle" class="stage-title">Key Optimizations</text>
+  <text x="1142.5" y="269.0" text-anchor="middle" class="tiny">- FP32 AdaLN/Norm Guard</text>
+  <text x="1142.5" y="287.0" text-anchor="middle" class="tiny">- Sequential CPU Offload</text>
+  <text x="1142.5" y="305.0" text-anchor="middle" class="tiny">- Tiled 3D VAE Decode</text>
+  <text x="1142.5" y="323.0" text-anchor="middle" class="tiny">- Multi-GPU: Ulysses SP</text>
+</svg>

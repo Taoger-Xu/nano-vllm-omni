@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="590" viewBox="0 0 1320 590">
+  <defs>
+    <style>
+      .title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 26px; font-weight: 700; fill: #1E242B; }
+      .subtitle { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 16px; font-weight: 600; fill: #525C68; }
+      .panel-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 18px; font-weight: 700; fill: #1E242B; }
+      .box-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 15px; font-weight: 700; fill: #1E242B; }
+      .box-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .stage-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 14px; font-weight: 700; fill: #1E242B; }
+      .stage-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .conn-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 12.5px; font-weight: 700; fill: #1E242B; }
+      .loop-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 700; fill: #B23015; }
+      .tiny { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 600; fill: #525C68; }
+    </style>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1E242B"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#B23015"/>
+    </marker>
+    <filter id="soft-shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#000000" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1320" height="590" fill="#FFFFFF"/>
+  <text x="660.0" y="38" text-anchor="middle" class="title">Category 2: 2D Image Diffusion Model</text>
+  <text x="660.0" y="62" text-anchor="middle" class="subtitle">Example: FLUX / SD3.5 / Qwen-Image  |  Topology: Single DiffusionStage (4D Latents)</text>
+  <line x1="540" y1="82" x2="540" y2="568" stroke="#E5E9F0" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <text x="260" y="102" text-anchor="middle" class="panel-label">Model View: 2D MMDiT Pipeline</text>
+  <rect x="238" y="118" width="44" height="32" rx="4" fill="#EAF3FF" stroke="#1E242B" stroke-width="1.8"/>
+  <circle cx="251" cy="129" r="4" fill="#FF9F43"/>
+  <path d="M 242,146 L 254,134 L 263,142 L 271,132 L 278,146 Z" fill="#4A90E2"/>
+  <line x1="260" y1="184" x2="260" y2="156" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="135" y="186" width="250" height="44" rx="4" fill="#FFC83D" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="260.0" y="213.0" text-anchor="middle" class="box-title">2D VAE Decoder</text>
+  <rect x="155" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="181" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="207" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="233" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="259" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="285" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="311" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="337" y="240" width="20" height="20" rx="2" fill="#FFC83D"/>
+  <rect x="60" y="272" width="376" height="48" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="2.4"/>
+  <text x="248.0" y="292.0" text-anchor="middle" class="box-title">2D MMDiT / DiT Backbone</text>
+  <text x="248.0" y="310.0" text-anchor="middle" class="tiny">2D RoPE + AdaLN-Zero + CFG</text>
+  <path d="M 454,278 A 18,18 0 1,1 454,314" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="466" y="344" text-anchor="middle" class="loop-label">N Steps</text>
+  <rect x="95" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="121" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="147" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="173" y="336" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="275" y="336" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="301" y="336" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="327" y="336" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="353" y="336" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="379" y="336" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="70" y="374" width="165" height="60" rx="10" fill="#FFF8CC" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="152.5" y="400.0" text-anchor="middle" class="box-title">Text Encoder</text>
+  <text x="152.5" y="418.0" text-anchor="middle" class="tiny">(T5 / CLIP / VLM)</text>
+  <rect x="270" y="374" width="175" height="60" rx="10" fill="#DCE8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="357.5" y="400.0" text-anchor="middle" class="box-title">2D Patchify</text>
+  <text x="357.5" y="418.0" text-anchor="middle" class="tiny">4D Noise [B,C,H&#x27;,W&#x27;]</text>
+  <line x1="152" y1="476" x2="152" y2="440" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="357" y1="476" x2="357" y2="440" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="137" y="488" width="30" height="34" rx="3" fill="#F4F6F9" stroke="#1E242B" stroke-width="1.8"/>
+  <line x1="143" y1="498" x2="161" y2="498" stroke="#525C68" stroke-width="2"/>
+  <line x1="143" y1="505" x2="161" y2="505" stroke="#525C68" stroke-width="2"/>
+  <line x1="143" y1="512" x2="155" y2="512" stroke="#525C68" stroke-width="2"/>
+  <text x="152" y="540" text-anchor="middle" class="tiny">Prompt + Neg</text>
+  <rect x="337" y="490" width="40" height="30" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="1.6"/>
+  <rect x="341" y="493" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="349" y="493" width="7" height="7" fill="#334155"/>
+  <rect x="357" y="493" width="7" height="7" fill="#CBD5E1"/>
+  <rect x="365" y="493" width="7" height="7" fill="#334155"/>
+  <rect x="341" y="501" width="7" height="7" fill="#475569"/>
+  <rect x="349" y="501" width="7" height="7" fill="#94A3B8"/>
+  <rect x="357" y="501" width="7" height="7" fill="#475569"/>
+  <rect x="365" y="501" width="7" height="7" fill="#94A3B8"/>
+  <rect x="341" y="509" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="349" y="509" width="7" height="7" fill="#64748B"/>
+  <rect x="357" y="509" width="7" height="7" fill="#E2E8F0"/>
+  <rect x="365" y="509" width="7" height="7" fill="#64748B"/>
+  <text x="357" y="540" text-anchor="middle" class="tiny">Gaussian Noise</text>
+  <text x="930" y="102" text-anchor="middle" class="panel-label">nano-vllm-omni Execution View</text>
+  <rect x="1045" y="118" width="195" height="36" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1142.5" y="141.0" text-anchor="middle" class="stage-sub">ImageDiffRequest</text>
+  <rect x="625" y="116" width="260" height="46" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="755.0" y="135.0" text-anchor="middle" class="stage-sub">prepare_fn(state)</text>
+  <text x="755.0" y="153.0" text-anchor="middle" class="tiny">Text Encode + Init 4D Latents</text>
+  <path d="M 1045,136 L 887,136" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <path d="M 755,162 L 755,204" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="615" y="206" width="280" height="154" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="755.0" y="228" text-anchor="middle" class="stage-title">Stage 0: DiffusionStage</text>
+  <rect x="629" y="238" width="252" height="110" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="755.0" y="258" text-anchor="middle" class="stage-sub">denoise_step_fn(active_batch)</text>
+  <rect x="641" y="266" width="228" height="74" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="755.0" y="299.0" text-anchor="middle" class="stage-sub">2D MMDiT + CFG Guidance</text>
+  <text x="755.0" y="317.0" text-anchor="middle" class="tiny">FlowMatch / Euler Scheduler</text>
+  <path d="M 918,259 A 24,24 0 1,1 918,307" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="936" y="337" text-anchor="middle" class="loop-label">step() x N</text>
+  <rect x="625" y="404" width="260" height="46" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="755.0" y="423.0" text-anchor="middle" class="stage-sub">decode_fn(state)</text>
+  <text x="755.0" y="441.0" text-anchor="middle" class="tiny">2D VAE Decode -&gt; [H, W, 3]</text>
+  <path d="M 755,360 L 755,402" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="1035" y="398" width="215" height="58" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1142.5" y="423.0" text-anchor="middle" class="stage-title">OmniOutput</text>
+  <text x="1142.5" y="441.0" text-anchor="middle" class="tiny">image: [H, W, 3]</text>
+  <path d="M 885,427 L 1033,427" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <text x="960" y="416" text-anchor="middle" class="tiny">StageOutput</text>
+  <rect x="1035" y="224" width="215" height="120" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <text x="1142.5" y="262.0" text-anchor="middle" class="stage-title">Single-GPU Opts</text>
+  <text x="1142.5" y="280.0" text-anchor="middle" class="tiny">- Model CPU Offload</text>
+  <text x="1142.5" y="298.0" text-anchor="middle" class="tiny">- TeaCache / Cache-DiT</text>
+  <text x="1142.5" y="316.0" text-anchor="middle" class="tiny">- Optional CFG-P (2 GPU)</text>
+</svg>

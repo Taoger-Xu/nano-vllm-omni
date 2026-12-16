@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="590" viewBox="0 0 1320 590">
+  <defs>
+    <style>
+      .title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 26px; font-weight: 700; fill: #1E242B; }
+      .subtitle { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 16px; font-weight: 600; fill: #525C68; }
+      .panel-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 18px; font-weight: 700; fill: #1E242B; }
+      .box-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 15px; font-weight: 700; fill: #1E242B; }
+      .box-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .stage-title { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 14px; font-weight: 700; fill: #1E242B; }
+      .stage-sub { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 13px; font-weight: 500; fill: #1E242B; }
+      .conn-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 12.5px; font-weight: 700; fill: #1E242B; }
+      .loop-label { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 700; fill: #B23015; }
+      .tiny { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 11.5px; font-weight: 600; fill: #525C68; }
+    </style>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1E242B"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#B23015"/>
+    </marker>
+    <filter id="soft-shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#000000" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1320" height="590" fill="#FFFFFF"/>
+  <text x="660.0" y="38" text-anchor="middle" class="title">Category 5: World Models &amp; Embodied VLA</text>
+  <text x="660.0" y="62" text-anchor="middle" class="subtitle">Example: LingBot-World 2.0 / DreamZero / Cosmos 3  |  Topology: Causal Diffusion &lt;-&gt; Streaming VAE</text>
+  <line x1="540" y1="82" x2="540" y2="568" stroke="#E5E9F0" stroke-width="1.5" stroke-dasharray="6,6"/>
+
+  <text x="260" y="102" text-anchor="middle" class="panel-label">Model View: Causal World Model</text>
+  <rect x="148" y="118" width="64" height="32" rx="4" fill="#2B333E" stroke="#1E242B" stroke-width="1.6"/>
+  <rect x="154" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <rect x="173" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <rect x="192" y="124" width="14" height="20" rx="1.5" fill="#74B9FF"/>
+  <text x="348" y="138" text-anchor="middle" class="stage-title">Robot Action Chunk</text>
+  <line x1="180" y1="184" x2="180" y2="156" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="348" y1="184" x2="348" y2="156" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="90" y="186" width="180" height="44" rx="4" fill="#FFC83D" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="180.0" y="204.0" text-anchor="middle" class="stage-title">Streaming 3D</text>
+  <text x="180.0" y="222.0" text-anchor="middle" class="tiny">Causal VAE</text>
+  <rect x="282" y="186" width="140" height="44" rx="4" fill="#C8F0DF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="352.0" y="204.0" text-anchor="middle" class="stage-title">Action Policy</text>
+  <text x="352.0" y="222.0" text-anchor="middle" class="tiny">Head (VLA)</text>
+  <rect x="110" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="135" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="160" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="185" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="210" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="235" y="240" width="19" height="19" rx="2" fill="#FFC83D"/>
+  <rect x="298" y="240" width="19" height="19" rx="2" fill="#C8F0DF"/>
+  <rect x="323" y="240" width="19" height="19" rx="2" fill="#C8F0DF"/>
+  <rect x="348" y="240" width="19" height="19" rx="2" fill="#C8F0DF"/>
+  <rect x="373" y="240" width="19" height="19" rx="2" fill="#C8F0DF"/>
+  <rect x="55" y="270" width="385" height="52" rx="3" fill="#FFFFFF" stroke="#1E242B" stroke-width="2.4"/>
+  <text x="247.5" y="292.0" text-anchor="middle" class="box-title">Causal 3D DiT (Chunk KV Cache)</text>
+  <text x="247.5" y="310.0" text-anchor="middle" class="tiny">2-4 Steps/Chunk + Camera/Action Cond</text>
+  <path d="M 458,278 A 18,18 0 1,1 458,314" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="470" y="344" text-anchor="middle" class="loop-label">Chunk t+1</text>
+  <rect x="82" y="338" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="108" y="338" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="134" y="338" width="20" height="20" rx="2" fill="#FFF8CC"/>
+  <rect x="204" y="338" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="230" y="338" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="256" y="338" width="20" height="20" rx="2" fill="#DCE8FF"/>
+  <rect x="328" y="338" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="354" y="338" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="380" y="338" width="20" height="20" rx="2" fill="#5CB8FF"/>
+  <rect x="60" y="376" width="118" height="56" rx="10" fill="#FFF8CC" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="119.0" y="400.0" text-anchor="middle" class="stage-title">Text / Goal</text>
+  <text x="119.0" y="418.0" text-anchor="middle" class="tiny">Encoder</text>
+  <rect x="196" y="376" width="118" height="56" rx="10" fill="#DCE8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="255.0" y="400.0" text-anchor="middle" class="stage-title">History Obs</text>
+  <text x="255.0" y="418.0" text-anchor="middle" class="tiny">VAE Enc</text>
+  <rect x="332" y="376" width="118" height="56" rx="10" fill="#5CB8FF" stroke="#1E242B" stroke-width="2.2"/>
+  <text x="391.0" y="400.0" text-anchor="middle" class="stage-title">Pose / Action</text>
+  <text x="391.0" y="418.0" text-anchor="middle" class="tiny">Plucker Ray</text>
+  <line x1="119" y1="476" x2="119" y2="438" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="255" y1="476" x2="255" y2="438" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <line x1="391" y1="476" x2="391" y2="438" stroke="#B23015" stroke-width="3.2" marker-end="url(#arrow-red)"/>
+  <rect x="104" y="490" width="30" height="34" rx="3" fill="#F4F6F9" stroke="#1E242B" stroke-width="1.8"/>
+  <line x1="110" y1="500" x2="128" y2="500" stroke="#525C68" stroke-width="2"/>
+  <line x1="110" y1="507" x2="128" y2="507" stroke="#525C68" stroke-width="2"/>
+  <line x1="110" y1="514" x2="122" y2="514" stroke="#525C68" stroke-width="2"/>
+  <rect x="233" y="491" width="44" height="32" rx="4" fill="#EAF3FF" stroke="#1E242B" stroke-width="1.8"/>
+  <circle cx="246" cy="502" r="4" fill="#FF9F43"/>
+  <path d="M 237,519 L 249,507 L 258,515 L 266,505 L 273,519 Z" fill="#4A90E2"/>
+  <rect x="367" y="493" width="32" height="24" rx="4" fill="#DFF2FF" stroke="#1E242B" stroke-width="1.8"/>
+  <polygon points="399,500 411,495 411,515 399,510" fill="#5CB8FF" stroke="#1E242B" stroke-width="1.6"/>
+  <circle cx="383" cy="505" r="5" fill="#FFFFFF" stroke="#1E242B" stroke-width="1.5"/>
+  <text x="391" y="542" text-anchor="middle" class="tiny">Camera / Control</text>
+  <text x="930" y="102" text-anchor="middle" class="panel-label">nano-vllm-omni Execution View</text>
+  <rect x="1025" y="116" width="175" height="32" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1112.5" y="137.0" text-anchor="middle" class="stage-sub">WorldModelRequest</text>
+  <rect x="650" y="116" width="190" height="32" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="745.0" y="137.0" text-anchor="middle" class="stage-sub">Obs + Pose Processor</text>
+  <path d="M 1025,132 L 842,132" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <path d="M 745,148 L 745,178" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="625" y="180" width="240" height="144" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="745.0" y="202" text-anchor="middle" class="stage-title">Stage 0: CausalDiffusionStage</text>
+  <rect x="639" y="212" width="212" height="100" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="745.0" y="232" text-anchor="middle" class="stage-sub">Chunk Rollout Runner</text>
+  <rect x="651" y="240" width="188" height="64" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="745.0" y="268.0" text-anchor="middle" class="stage-sub">Causal 3D DiT + Chunk KV</text>
+  <text x="745.0" y="286.0" text-anchor="middle" class="tiny">Optional Action Head</text>
+  <path d="M 604,272 A 20,20 0 1,1 604,232" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="586" y="296" text-anchor="middle" class="loop-label">Rollout t</text>
+  <rect x="643" y="356" width="204" height="42" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="745.0" y="373.0" text-anchor="middle" class="stage-sub">Chunk Bridge Processor</text>
+  <text x="745.0" y="391.0" text-anchor="middle" class="tiny">Emit Latent Chunk + Action</text>
+  <path d="M 745,324 L 745,354" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="990" y="180" width="235" height="144" rx="3" fill="#F7CFD8" stroke="#4A525D" stroke-width="1.6" filter="url(#soft-shadow)"/>
+  <text x="1107.5" y="202" text-anchor="middle" class="stage-title">Stage 1: GenerationStage</text>
+  <rect x="1004" y="212" width="207" height="100" rx="3" fill="#FBE2E8" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="1107.5" y="232" text-anchor="middle" class="stage-sub">Streaming Causal VAE</text>
+  <rect x="1016" y="240" width="183" height="64" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.3"/>
+  <text x="1107.5" y="268.0" text-anchor="middle" class="stage-sub">3D Causal Conv Cache</text>
+  <text x="1107.5" y="286.0" text-anchor="middle" class="tiny">Chunk-by-Chunk Decode</text>
+  <path d="M 1244,232 A 20,20 0 1,1 1244,272" fill="none" stroke="#B23015" stroke-width="3.4" marker-end="url(#arrow-red)"/>
+  <text x="1258" y="302" text-anchor="middle" class="loop-label">Stream</text>
+  <path d="M 847,377 L 924,377 L 924,252 L 988,252" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <text x="924" y="405" text-anchor="middle" class="conn-label">Connector</text>
+  <text x="924" y="420" text-anchor="middle" class="tiny">(Video Chunk)</text>
+  <rect x="1002" y="356" width="210" height="42" rx="2" fill="#FCEB9A" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="1107.0" y="373.0" text-anchor="middle" class="stage-sub">Stream OutputProcessor</text>
+  <text x="1107.0" y="391.0" text-anchor="middle" class="tiny">Pack Live Frames + Action</text>
+  <path d="M 1107,324 L 1107,354" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+  <rect x="800" y="476" width="260" height="62" rx="2" fill="#FFFFFF" stroke="#4A525D" stroke-width="1.5"/>
+  <text x="930.0" y="503.0" text-anchor="middle" class="stage-title">OmniOutput (Streaming)</text>
+  <text x="930.0" y="521.0" text-anchor="middle" class="tiny">Live Video Frames + Robot Action</text>
+  <path d="M 1107,398 L 1107,507 L 1062,507" fill="none" stroke="#1E242B" stroke-width="2.0" marker-end="url(#arrow-black)"/>
+</svg>

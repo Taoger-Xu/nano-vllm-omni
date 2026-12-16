@@ -1,0 +1,96 @@
+import { defineConfig } from 'vitepress'
+
+export default defineConfig({
+  base: '/nano-vllm-omni/',
+  lang: 'zh-CN',
+  title: 'nano-vllm-omni',
+  description: '极简、可读、Agent-Native 的全模态推理引擎教程与文档（对标 vLLM-Omni）',
+
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/nano-vllm-omni/logo.svg' }],
+  ],
+
+  markdown: {
+    math: true,
+    lineNumbers: true,
+  },
+
+  lastUpdated: true,
+
+  themeConfig: {
+    logo: '/logo.svg',
+    siteTitle: 'nano-vllm-omni',
+
+    nav: [
+      { text: '首页', link: '/' },
+      { text: '模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
+      { text: '架构设计', link: '/architecture' },
+      { text: 'Qwen2.5-Omni 实战', link: '/Qwen2.5-Omni-3B' },
+      { text: '路线图', link: '/roadmap' },
+    ],
+
+    sidebar: [
+      {
+        text: '一、全景与核心抽象',
+        collapsed: false,
+        items: [
+          { text: '全模态 5 大类模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
+          { text: 'Stage 抽象与请求生命周期复盘', link: '/review' },
+          { text: '核心系统架构设计', link: '/architecture' },
+          { text: '核心接口契约（Interfaces）', link: '/interfaces' },
+        ],
+      },
+      {
+        text: '二、模型接入实战',
+        collapsed: false,
+        items: [
+          { text: 'Category 1: Qwen2.5-Omni-3B（全模态语音）', link: '/Qwen2.5-Omni-3B' },
+        ],
+      },
+      {
+        text: '三、演进规划',
+        collapsed: false,
+        items: [
+          { text: '项目路线图（Roadmap）', link: '/roadmap' },
+        ],
+      },
+    ],
+
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/Taoger-Xu/nano-vllm-omni' },
+    ],
+
+    search: {
+      provider: 'local',
+      options: {
+        translations: {
+          button: { buttonText: '搜索文档', buttonAriaLabel: '搜索文档' },
+          modal: {
+            noResultsText: '未找到相关内容',
+            resetButtonTitle: '清除搜索条件',
+            footer: { selectText: '选择', navigateText: '切换', closeText: '关闭' },
+          },
+        },
+      },
+    },
+
+    outline: {
+      level: [2, 3],
+      label: '本页目录',
+    },
+
+    docFooter: {
+      prev: '上一篇',
+      next: '下一篇',
+    },
+
+    lastUpdated: {
+      text: '最后更新于',
+    },
+
+    footer: {
+      message: '基于 MIT / Apache-2.0 开源学习项目构建 · 灵感源自 vLLM-Omni、nano-vllm 与 PithTrain',
+      copyright: 'Copyright © 2026 nano-vllm-omni',
+    },
+  },
+})
