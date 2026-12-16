@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import torch
 
 from nano_vllm_omni.config import StageConfig
-from nano_vllm_omni.payload import StageOutput, StagePayload
+from nano_vllm_omni.payload import PayloadMetaKeys, StageOutput, StagePayload
 from nano_vllm_omni.stages.base import BaseStage
 
 
@@ -33,6 +33,33 @@ class DiffusionRequestState:
         if self.timesteps is None or self.current_step >= self.timesteps.shape[0]:
             return None
         return self.timesteps[self.current_step]
+
+
+@runtime_checkable
+class DiffusionTransformerProtocol(Protocol):
+    """2D 图像 / 3D 视频 / 世界模型 DiT 主干的显式结构化契约（仿照 PithTrain LayerProtocol）。
+
+    采用 Python Protocol（结构化类型）而非强制多重继承：
+    任意 ``nn.Module`` 或 ``diffusers.ModelMixin`` 只要实现该 ``forward`` 签名，
+    即自动满足 ``DiffusionStage`` 对去噪主干的接口要求。
+    """
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        timestep: torch.Tensor,
+        encoder_hidden_states: torch.Tensor,
+        encoder_attention_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """单步去噪前向：输入 4D/5D 隐变量与条件特征，返回同维度预测速度场或噪声。
+
+        Args:
+            hidden_states: 4D 图像隐变量 ``[B, C, H', W']`` 或 5D 视频隐变量 ``[B, C, F', H', W']``。
+            timestep: 当前去噪时间步 ``[B]``。
+            encoder_hidden_states: 文本/多模态条件特征 ``[B, L_txt, D_txt]``。
+            encoder_attention_mask: 可选的条件有效掩码 ``[B, L_txt]``。
+        """
+        ...
 
 
 PrepareFn = Callable[[DiffusionRequestState], None]
@@ -67,7 +94,9 @@ class DiffusionStage(BaseStage):
         self._running: list[DiffusionRequestState] = []
 
     def add_request(self, payload: StagePayload) -> None:
-        num_steps = int(payload.metadata.get("num_inference_steps", self.default_num_steps))
+        num_steps = int(
+            payload.metadata.get(PayloadMetaKeys.NUM_INFERENCE_STEPS, self.default_num_steps)
+        )
         self._waiting.append(
             DiffusionRequestState(
                 req_id=payload.req_id,

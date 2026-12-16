@@ -3,12 +3,44 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
+import time
+from typing import Any
 
 from nano_vllm_omni.config import PipelineConfig
 from nano_vllm_omni.connector import BaseConnector, InProcessQueueConnector
-from nano_vllm_omni.payload import OmniOutput, StageOutput, StagePayload
+from nano_vllm_omni.payload import (
+    OmniOutput,
+    PayloadMetaKeys,
+    PayloadTensorKeys,
+    StageOutput,
+    StagePayload,
+)
 from nano_vllm_omni.processor import BaseStageInputProcessor, PassthroughProcessor
 from nano_vllm_omni.stages.base import BaseStage
+
+
+@dataclass
+class StageTrace:
+    """单个 Stage 的轻量运行剖析指标（零额外依赖，便于性能定位与 Agent 基准对比）。"""
+
+    stage_id: int
+    model_stage: str
+    step_count: int = 0
+    output_count: int = 0
+    total_time_s: float = 0.0
+
+    def to_json_dict(self) -> dict[str, Any]:
+        """导出 JSON 兼容的 Stage 性能摘要。"""
+        avg_ms = (self.total_time_s / self.step_count * 1000.0) if self.step_count > 0 else 0.0
+        return {
+            "stage_id": self.stage_id,
+            "model_stage": self.model_stage,
+            "step_count": self.step_count,
+            "output_count": self.output_count,
+            "total_time_s": round(self.total_time_s, 6),
+            "avg_step_ms": round(avg_ms, 3),
+        }
 
 
 class Orchestrator:
@@ -48,6 +80,24 @@ class Orchestrator:
         # 记录 (req_id, stage_id) 是否已经完成首次 add_request，用于区分首次提交与后续流式追加
         self._active_req_stages: set[tuple[str, int]] = set()
         self._aborted_reqs: set[str] = set()
+        self.stage_traces: dict[int, StageTrace] = {
+            s.stage_id: StageTrace(stage_id=s.stage_id, model_stage=s.model_stage)
+            for s in pipeline_config.stages
+        }
+
+    def reset_traces(self) -> None:
+        """清空所有 Stage 的累计步数与耗时统计（用于新一轮基准测试）。"""
+        for s in self.pipeline_config.stages:
+            self.stage_traces[s.stage_id] = StageTrace(
+                stage_id=s.stage_id, model_stage=s.model_stage
+            )
+
+    def trace_summary(self) -> dict[int, dict[str, Any]]:
+        """返回按 stage_id 排序的纯 JSON 性能摘要（步数、产出数、累计耗时、单步均耗）。"""
+        return {
+            sid: self.stage_traces[sid].to_json_dict()
+            for sid in sorted(self.stage_traces.keys())
+        }
 
     def submit(self, payload: StagePayload) -> str:
         """向所有入口 Stage（input_sources == ()）提交用户请求，返回 req_id。"""
@@ -90,12 +140,16 @@ class Orchestrator:
         return OmniOutput(
             req_id=stage_output.req_id,
             modality=modality,
-            text=p.metadata.get("text"),
-            audio=p.tensors.get("audio.waveform"),
-            sample_rate=p.metadata.get("sample_rate"),
-            image=p.tensors.get("image") if "image" in p.tensors else p.metadata.get("image"),
-            video=p.tensors.get("video"),
-            fps=p.metadata.get("fps"),
+            text=p.metadata.get(PayloadMetaKeys.TEXT),
+            audio=p.tensors.get(PayloadTensorKeys.AUDIO_WAVEFORM),
+            sample_rate=p.metadata.get(PayloadMetaKeys.SAMPLE_RATE),
+            image=(
+                p.tensors.get(PayloadTensorKeys.IMAGE)
+                if PayloadTensorKeys.IMAGE in p.tensors
+                else p.metadata.get(PayloadMetaKeys.IMAGE)
+            ),
+            video=p.tensors.get(PayloadTensorKeys.VIDEO),
+            fps=p.metadata.get(PayloadMetaKeys.FPS),
             token_ids=list(p.token_ids),
             chunk_idx=p.chunk_idx,
             finished=stage_output.finished,
@@ -112,7 +166,13 @@ class Orchestrator:
                 continue
 
             stage_cfg = self.pipeline_config.get_stage(stage_id)
+            t0 = time.perf_counter()
             outputs = stage.step()
+            dt = time.perf_counter() - t0
+            trace = self.stage_traces[stage_id]
+            trace.step_count += 1
+            trace.output_count += len(outputs)
+            trace.total_time_s += dt
             for stage_output in outputs:
                 if stage_output.req_id in self._aborted_reqs:
                     continue

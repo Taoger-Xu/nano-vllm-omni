@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from typing import Any
+
+
+def _to_json_value(value: Any) -> Any:
+    """递归将 dataclass / Enum / tuple 转为纯 JSON 可序列化结构。"""
+    if isinstance(value, Enum):
+        return value.value
+    if is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _to_json_value(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, (list, tuple)):
+        return [_to_json_value(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _to_json_value(v) for k, v in value.items()}
+    return value
 
 
 class StageExecutionType(str, Enum):
@@ -27,6 +40,10 @@ class SamplingParams:
     ignore_eos: bool = False
     seed: int | None = None
 
+    def to_json_dict(self) -> dict[str, Any]:
+        """导出纯 JSON 兼容字典，便于实验记录与基准对比。"""
+        return _to_json_value(self)
+
 
 @dataclass
 class StageConfig:
@@ -37,7 +54,7 @@ class StageConfig:
     execution_type: StageExecutionType
     input_sources: tuple[int, ...] = ()
     final_output: bool = False
-    final_output_type: str | None = None  # 输出模态："text" / "audio" / "image"
+    final_output_type: str | None = None  # 输出模态："text" / "audio" / "image" / "video"
 
     # PagedAttention 与批处理配置（ARStage 使用）
     max_num_seqs: int = 16
@@ -50,6 +67,10 @@ class StageConfig:
     processor_cls: str | None = None
     default_sampling_params: SamplingParams = field(default_factory=SamplingParams)
     extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_json_dict(self) -> dict[str, Any]:
+        """导出纯 JSON 兼容字典。"""
+        return _to_json_value(self)
 
 
 @dataclass
@@ -92,3 +113,7 @@ class PipelineConfig:
             for src in stage.input_sources:
                 mapping[src].append(stage.stage_id)
         return mapping
+
+    def to_json_dict(self) -> dict[int, Any] | dict[str, Any]:
+        """导出完整流水线拓扑的纯 JSON 兼容字典，便于实验与评测归档。"""
+        return _to_json_value(self)

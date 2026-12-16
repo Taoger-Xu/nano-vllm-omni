@@ -3,9 +3,37 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 
 import torch
+
+
+class PayloadTensorKeys:
+    """StagePayload.tensors 的显式标准键名契约（避免跨 Stage 魔法字符串）。"""
+
+    HIDDEN: Final[str] = "hidden"                          # 上游 AR 隐藏状态（如 Thinker -> Talker）
+    INPUTS_EMBEDS: Final[str] = "inputs_embeds"            # 连续向量输入（如 Talker / 多模态融合）
+    TRAILING_TEXT_CHUNK: Final[str] = "trailing_text_chunk"  # 流式 0->1 增量提词器特征块
+    AUDIO_WAVEFORM: Final[str] = "audio.waveform"          # 1D 音频波形张量
+    IMAGE: Final[str] = "image"                            # 2D 图像张量
+    VIDEO: Final[str] = "video"                            # 3D 视频张量 [F, H, W, 3]
+
+
+class PayloadMetaKeys:
+    """StagePayload.metadata 的显式标准键名契约（避免跨 Stage 魔法字符串）。"""
+
+    TEXT: Final[str] = "text"
+    SAMPLE_RATE: Final[str] = "sample_rate"
+    SPEAKER: Final[str] = "speaker"
+    LEFT_CONTEXT_LEN: Final[str] = "left_context_len"
+    IMAGE: Final[str] = "image"
+    FPS: Final[str] = "fps"
+    SAMPLING_PARAMS: Final[str] = "sampling_params"
+    NUM_INFERENCE_STEPS: Final[str] = "num_inference_steps"
+    STREAMING_TRAILING_INPUT: Final[str] = "streaming_trailing_input"
+    TRAILING_TEXT_HIDDEN: Final[str] = "trailing_text_hidden"
+    UPSTREAM_FINISHED: Final[str] = "upstream_finished"
+    TTS_PAD_EMBED: Final[str] = "tts_pad_embed"
 
 
 @dataclass

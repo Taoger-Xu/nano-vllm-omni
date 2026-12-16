@@ -328,3 +328,75 @@ def test_diffusion_video_output_with_timesteps_and_generator() -> None:
     assert out.fps == 24
     assert out.video is not None and out.video.shape == (9, 16, 16, 3)
     assert observed_timesteps == [1000.0, 500.0, 250.0]
+
+
+def test_config_to_json_dict_and_payload_key_contracts() -> None:
+    """验证 PipelineConfig.to_json_dict() 纯 JSON 序列化以及 Payload 显式键名契约。"""
+    import json
+
+    from nano_vllm_omni.models.qwen2_5_omni import build_qwen25_omni_pipeline_config
+    from nano_vllm_omni.payload import PayloadMetaKeys, PayloadTensorKeys
+
+    cfg = build_qwen25_omni_pipeline_config("dummy/qwen25-omni", async_chunk=True)
+    as_dict = cfg.to_json_dict()
+    serialized = json.dumps(as_dict)
+    reloaded = json.loads(serialized)
+
+    assert reloaded["model_path"] == "dummy/qwen25-omni"
+    assert reloaded["async_chunk"] is True
+    assert reloaded["stages"][0]["execution_type"] == "ar"
+    assert reloaded["stages"][2]["execution_type"] == "generation"
+    assert PayloadTensorKeys.VIDEO == "video"
+    assert PayloadMetaKeys.NUM_INFERENCE_STEPS == "num_inference_steps"
+
+
+def test_diffusion_transformer_protocol_structural_typing() -> None:
+    """验证普通 nn.Module 无需继承即可满足 DiffusionTransformerProtocol 契约。"""
+    import torch.nn as nn
+
+    from nano_vllm_omni import DiffusionTransformerProtocol
+
+    class TinyDummyDiT(nn.Module):
+        def forward(
+            self,
+            hidden_states: torch.Tensor,
+            timestep: torch.Tensor,
+            encoder_hidden_states: torch.Tensor,
+            encoder_attention_mask: torch.Tensor | None = None,
+        ) -> torch.Tensor:
+            return hidden_states * 0.5
+
+    model = TinyDummyDiT()
+    assert isinstance(model, DiffusionTransformerProtocol)
+    out = model(
+        hidden_states=torch.ones(1, 16, 3, 4, 4),
+        timestep=torch.tensor([500.0]),
+        encoder_hidden_states=torch.zeros(1, 8, 32),
+    )
+    assert out.shape == (1, 16, 3, 4, 4)
+
+
+def test_orchestrator_stage_trace_records_steps_and_resets() -> None:
+    """验证 Orchestrator 内置 StageTrace 能准确统计各 Stage 步数、产出数与重置。"""
+    import json
+
+    cfg = _build_3stage_pipeline(async_chunk=False)
+    stages = {
+        0: DummyTokenStage(cfg.get_stage(0), tokens_per_step=2, total_tokens=4),
+        1: DummyTokenStage(cfg.get_stage(1), tokens_per_step=2, total_tokens=4),
+        2: GenStage(cfg.get_stage(2), decode_fn=_dummy_vocoder_decode),
+    }
+    orch = Orchestrator(cfg, stages=stages)
+    orch.submit(StagePayload(req_id="req-trace", stage_id=0, token_ids=[1]))
+    list(orch.run_until_complete())
+
+    summary = orch.trace_summary()
+    assert json.loads(json.dumps(summary)) is not None
+    assert summary[0]["step_count"] == 2
+    assert summary[1]["step_count"] == 2
+    assert summary[2]["step_count"] == 1
+    assert summary[2]["output_count"] == 1
+    assert summary[0]["total_time_s"] >= 0.0
+
+    orch.reset_traces()
+    assert orch.trace_summary()[0]["step_count"] == 0

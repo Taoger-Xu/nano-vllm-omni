@@ -1,4 +1,4 @@
-# nano-vllm-omni
+## nano-vllm-omni
 
 <p align="center">
   <img src="assets/logo.png" alt="nano-vllm-omni" width="60%">
@@ -13,7 +13,7 @@
   </a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat&logo=python&logoColor=white" alt="Python"/>
   <img src="https://img.shields.io/badge/Core%20LOC-~3.0K-10b981?style=flat" alt="Core LOC"/>
-  <img src="https://img.shields.io/badge/Tests-20%20passed-22c55e?style=flat" alt="Tests"/>
+  <img src="https://img.shields.io/badge/Tests-28%20passed-22c55e?style=flat" alt="Tests"/>
 </p>
 
 面向单卡 **RTX 5090 (32GB) / Colab L4 (24GB) / A100** 的极简、可读、**Agent-Native** 全模态推理引擎。

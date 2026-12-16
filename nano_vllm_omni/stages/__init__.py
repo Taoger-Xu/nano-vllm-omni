@@ -12,7 +12,11 @@ from nano_vllm_omni.stages.ar import (
     SequenceStatus,
 )
 from nano_vllm_omni.stages.base import BaseStage
-from nano_vllm_omni.stages.diffusion_stage import DiffusionStage
+from nano_vllm_omni.stages.diffusion_stage import (
+    DiffusionRequestState,
+    DiffusionStage,
+    DiffusionTransformerProtocol,
+)
 from nano_vllm_omni.stages.gen_stage import GenStage
 
 __all__ = [
@@ -22,7 +26,9 @@ __all__ = [
     "BaseStage",
     "Block",
     "BlockManager",
+    "DiffusionRequestState",
     "DiffusionStage",
+    "DiffusionTransformerProtocol",
     "GenStage",
     "KVCacheConfig",
     "OmniSequence",

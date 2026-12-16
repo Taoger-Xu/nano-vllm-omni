@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_vllm_omni.models.qwen2_5_omni.engine import OmniRequest, Qwen25OmniEngine
+from nano_vllm_omni.models.qwen2_5_omni.engine import Qwen25OmniEngine
 from nano_vllm_omni.models.qwen2_5_omni.pipeline import build_qwen25_omni_pipeline_config
 
 

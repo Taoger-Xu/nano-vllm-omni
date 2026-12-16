@@ -26,8 +26,8 @@ from nano_vllm_omni.stages.gen_stage import GenStage
 
 
 @dataclass
-class OmniRequest:
-    """面向用户的全模态请求：支持文本、图像（PIL/ndarray）与音频（16kHz 1D ndarray）混合输入。"""
+class Qwen25OmniRequest:
+    """Qwen2.5-Omni-3B 专属全模态请求：支持文本、图像（PIL/ndarray）与音频（16kHz 1D ndarray）。"""
 
     prompt: str
     images: list[Any] | None = None
@@ -36,8 +36,8 @@ class OmniRequest:
 
 
 @dataclass
-class GenerationResult:
-    """单条全模态请求的生成结果与性能指标。"""
+class Qwen25OmniResult:
+    """Qwen2.5-Omni-3B 单条请求的生成结果与性能指标。"""
 
     req_id: str
     text: str
@@ -48,6 +48,11 @@ class GenerationResult:
     ttfp_s: float
     e2e_s: float
     rtf: float
+
+
+# 向后兼容别名（新代码统一使用全局唯一的 Qwen25OmniRequest / Qwen25OmniResult）
+OmniRequest = Qwen25OmniRequest
+GenerationResult = Qwen25OmniResult
 
 
 class Qwen25OmniEngine:
@@ -293,7 +298,7 @@ class Qwen25OmniEngine:
         return out.reshape(-1, out.shape[-1])
 
     def _build_multimodal_inputs(
-        self, req: OmniRequest
+        self, req: Qwen25OmniRequest
     ) -> tuple[list[int], dict[str, Any] | None]:
         """构造对话模板并调用 HF Processor 生成 token_ids 与多模态特征张量。"""
         user_content: list[dict[str, Any]] = []
@@ -337,7 +342,7 @@ class Qwen25OmniEngine:
         mm_data = {k: encoded[k] for k in mm_keys if k in encoded and encoded[k] is not None}
         return token_ids, (mm_data or None)
 
-    def generate_batch(self, requests: list[OmniRequest]) -> list[GenerationResult]:
+    def generate_batch(self, requests: list[Qwen25OmniRequest]) -> list[Qwen25OmniResult]:
         """并发提交多条全模态请求，通过 Continuous Batching 统一推进 3-Stage 流水线。"""
         if not requests:
             return []
@@ -395,7 +400,7 @@ class Qwen25OmniEngine:
             torch.cuda.synchronize()
         total_s = time.perf_counter() - t0
 
-        results: list[GenerationResult] = []
+        results: list[Qwen25OmniResult] = []
         for rid in req_ids:
             e2e_s = finish_map[rid] or total_s
             full_audio = (
@@ -409,7 +414,7 @@ class Qwen25OmniEngine:
                 text_tokens[rid], skip_special_tokens=True
             )
             results.append(
-                GenerationResult(
+                Qwen25OmniResult(
                     req_id=rid,
                     text=decoded_text,
                     text_token_ids=text_tokens[rid],
@@ -429,8 +434,8 @@ class Qwen25OmniEngine:
         speaker: str = "Chelsie",
         images: list[Any] | None = None,
         audios: list[Any] | None = None,
-    ) -> GenerationResult:
+    ) -> Qwen25OmniResult:
         """提交单条全模态请求（文本 / 图文 / 语音混合），驱动 3-Stage 流水线。"""
         return self.generate_batch(
-            [OmniRequest(prompt=prompt, images=images, audios=audios, speaker=speaker)]
+            [Qwen25OmniRequest(prompt=prompt, images=images, audios=audios, speaker=speaker)]
         )[0]

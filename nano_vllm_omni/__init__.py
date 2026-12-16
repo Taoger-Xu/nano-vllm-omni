@@ -2,8 +2,14 @@
 
 from nano_vllm_omni.config import PipelineConfig, SamplingParams, StageConfig, StageExecutionType
 from nano_vllm_omni.connector import BaseConnector, InProcessQueueConnector
-from nano_vllm_omni.orchestrator import Orchestrator
-from nano_vllm_omni.payload import OmniOutput, StageOutput, StagePayload
+from nano_vllm_omni.orchestrator import Orchestrator, StageTrace
+from nano_vllm_omni.payload import (
+    OmniOutput,
+    PayloadMetaKeys,
+    PayloadTensorKeys,
+    StageOutput,
+    StagePayload,
+)
 from nano_vllm_omni.processor import (
     BaseStageInputProcessor,
     PassthroughProcessor,
@@ -16,7 +22,9 @@ from nano_vllm_omni.stages import (
     BaseStage,
     Block,
     BlockManager,
+    DiffusionRequestState,
     DiffusionStage,
+    DiffusionTransformerProtocol,
     GenStage,
     KVCacheConfig,
     OmniSequence,
@@ -33,7 +41,9 @@ __all__ = [
     "BaseStageInputProcessor",
     "Block",
     "BlockManager",
+    "DiffusionRequestState",
     "DiffusionStage",
+    "DiffusionTransformerProtocol",
     "GenStage",
     "InProcessQueueConnector",
     "KVCacheConfig",
@@ -42,6 +52,8 @@ __all__ = [
     "Orchestrator",
     "PagedKVCache",
     "PassthroughProcessor",
+    "PayloadMetaKeys",
+    "PayloadTensorKeys",
     "PipelineConfig",
     "SamplingParams",
     "SequenceStatus",
@@ -49,5 +61,6 @@ __all__ = [
     "StageExecutionType",
     "StageOutput",
     "StagePayload",
+    "StageTrace",
     "TokenChunkRampProcessor",
 ]
