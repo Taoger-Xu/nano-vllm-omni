@@ -13,8 +13,8 @@ const frames = [0, 9, 21, 33]
     <template v-if="kind === 'model'">
       <div class="row">
         <div>场景描述<br>↓<br>UMT5<br>↓<br>文本向量</div>
-        <div>森林首帧<br>↓<br>VAE 编码<br>↓<br>图像条件</div>
-        <div>向右转<br>↓<br>相机位姿<br>↓<br>视角条件</div>
+        <div>首帧图像<br>↓<br>Wan VAE 编码<br>↓<br>图像条件</div>
+        <div>位姿与内参<br>↓<br>Plücker 编码<br>↓<br>视角条件</div>
       </div>
       <div class="down">↓　　　↓　　　↓</div>
       <div class="main">当前块的噪声 → 因果视频 DiT ⇄ 去噪调度器<br>↑ 读取之前各块的历史 KV</div>
@@ -23,7 +23,7 @@ const frames = [0, 9, 21, 33]
         <div class="done">重新计算并保存 KV<br>供下一块读取</div>
         <div>流式 VAE 解码<br>把画面交给用户</div>
       </div>
-      <figcaption>图 1 · 同一个视频块的两个去向。下一块读取历史，用户看到像素。</figcaption>
+      <figcaption>图 1 · 条件编码、块内去噪与块末写回。</figcaption>
     </template>
     <template v-else-if="kind === 'mask'">
       <div class="matrix">
@@ -35,7 +35,31 @@ const frames = [0, 9, 21, 33]
           </span>
         </template>
       </div>
-      <figcaption>图 2 · 按行读分块因果注意力。每个格子代表两组视频位置之间的关系，暂时忽略历史窗口。</figcaption>
+      <figcaption>图 2 · 行表示查询块，列表示键值块。图中假设所有历史均可见。</figcaption>
+    </template>
+    <template v-else-if="kind === 'pages'">
+      <div class="strip">
+        <span v-for="n in 10" :key="n" :class="{main: n <= 2, done: n > 6}">{{ n - 1 }}</span>
+      </div>
+      <div class="row"><div class="main">固定保留 0–1</div><div>淘汰 2–5</div><div class="done">近期 6–9</div></div>
+      <div class="down">↓ 页表映射到物理显存 ↓</div>
+      <div class="strip">
+        <span v-for="(id, i) in [5, 8, 2, 9, 4, 1]" :key="id" :class="i < 2 ? 'main' : 'done'">页 {{ id }}</span>
+      </div>
+      <figcaption>图 4 · 上排是逻辑历史，下排是物理页号。示例按一格一页绘制，实际每帧可占多页。</figcaption>
+    </template>
+    <template v-else-if="kind === 'stage'">
+      <div class="row"><div>首帧与 Prompt<br>建立长请求</div><div>相机事件<br>更新同一请求</div></div>
+      <div class="down">↓ 实时视频入口 → Orchestrator ↓</div>
+      <div class="boundary">
+        <b>Stage 0 · DIFFUSION</b>
+        <div class="down">ARDiffusionEngine ↓</div>
+        <div class="main">ARDiffusionModelRunner<br>绑定请求状态 · 分配和释放 KV 页</div>
+        <div class="down">↓ 绑定 KV 视图</div>
+        <div class="done">LingBotWorldCausalDMDPipeline<br>准备条件 → 去噪 × 4 → 写回 → 解码<br>↺ 未结束时准备下一块</div>
+      </div>
+      <div class="down">↓ 每完成一块，返回一组视频帧</div>
+      <figcaption>图 5 · 单 Stage 执行边界。循环发生在阶段内部，视频块通过同一请求流式返回。</figcaption>
     </template>
     <template v-else>
       <div class="row">
@@ -66,7 +90,11 @@ const frames = [0, 9, 21, 33]
 
 <style scoped>
 .world { margin: 24px 0; padding: 16px; border: 1px solid var(--vp-c-divider); border-radius: 14px; text-align: center; font-size: 14px; line-height: 1.7 }
-.row, .matrix, .steps, .buttons { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: 1fr }
+.strip, .row, .matrix, .steps, .buttons { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: 1fr }
+.strip { gap: 3px; margin: 8px 0 }
+.strip span { background: var(--vp-c-default-soft); border-radius: 4px; padding: 5px 0 }
+.boundary { border: 1px dashed var(--vp-c-brand-1); border-radius: 10px; padding: 10px; overflow-wrap: anywhere }
+.boundary .done { border-radius: 7px; padding: 9px 1px }
 .matrix { grid-auto-flow: row; grid-template-columns: repeat(4,1fr); align-items: center }
 .row > div, .matrix span, .steps span, .main { background: var(--vp-c-default-soft); border-radius: 7px; padding: 9px 1px }
 .world .done { background: var(--vp-c-green-soft); color: var(--vp-c-green-1) }
