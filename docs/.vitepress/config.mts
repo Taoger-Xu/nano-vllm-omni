@@ -25,7 +25,10 @@ export default defineConfig({
       { text: '首页', link: '/' },
       { text: '模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
       { text: '架构设计', link: '/architecture' },
-      { text: 'Qwen2.5-Omni 实战', link: '/Qwen2.5-Omni-3B' },
+      { text: '模型实战', items: [
+        { text: 'Qwen2.5-Omni-3B', link: '/Qwen2.5-Omni-3B' },
+        { text: 'LingBot-World 2.0', link: '/LingBot-World' },
+      ] },
       { text: '路线图', link: '/roadmap' },
     ],
 
@@ -45,6 +48,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'Category 1: Qwen2.5-Omni-3B（全模态语音）', link: '/Qwen2.5-Omni-3B' },
+          { text: 'Category 5: LingBot-World 2.0（交互式世界模型）', link: '/LingBot-World' },
         ],
       },
       {
