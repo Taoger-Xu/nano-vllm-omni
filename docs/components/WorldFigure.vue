@@ -5,6 +5,7 @@ const step = ref(0)
 const block = computed(() => Math.floor(step.value / 5))
 const phase = computed(() => step.value % 5)
 const actions = ['静止', '向前', '右转']
+const arrival = ref(1)
 const frames = [0, 9, 21, 33]
 </script>
 
@@ -61,6 +62,20 @@ const frames = [0, 9, 21, 33]
       <div class="down">↓ 每完成一块，返回一组视频帧</div>
       <figcaption>图 5 · 单 Stage 执行边界。循环发生在阶段内部，视频块通过同一请求流式返回。</figcaption>
     </template>
+    <template v-else-if="kind === 'control'">
+      <div class="buttons timing">
+        <button v-for="(label, i) in ['块 1 前', '块 1 去噪中', '块 2 去噪中']" :key="i"
+          :aria-pressed="arrival === i" @click="arrival = i">{{ label }}</button>
+      </div>
+      <div class="row" aria-live="polite">
+        <div v-for="n in 3" :key="n" :class="n > arrival + 1 ? 'main' : 'done'">
+          块 {{ n - 1 }}<br>{{ n === 1 ? '静止' : n > arrival + 1 ? '持续右转' : '向前' }}<br>
+          帧 {{ [0, 9, 21][n-1] }}–{{ [8, 20, 32][n-1] }}
+        </div>
+      </div>
+      <p aria-live="polite">{{ arrival === 2 ? '本次请求在块 2 结束，右转未生效。' : '右转从块 ' + (arrival + 1) + ' 开始生效，首个受影响的帧索引为 ' + [9, 21][arrival] + '。' }}</p>
+      <figcaption>图 6 · 选择右转速度指令的到达时机。按 nano 拟定的块首锁定规则模拟，帧从 0 编号。</figcaption>
+    </template>
     <template v-else>
       <div class="row">
         <div v-for="(action, i) in actions" :key="i" :class="{ done: i < block, main: i === block }">
@@ -102,7 +117,7 @@ const frames = [0, 9, 21, 33]
 .down { padding: 6px; color: var(--vp-c-text-2) }
 .steps, .buttons { margin: 14px 0 }
 button { border: 1px solid var(--vp-c-divider); border-radius: 8px; padding: 8px 0 }
-button:last-child { color: var(--vp-button-brand-text); background: var(--vp-button-brand-bg) }
+button:last-child:not([aria-pressed]), button[aria-pressed="true"] { color: var(--vp-button-brand-text); background: var(--vp-button-brand-bg) }
 button:disabled { opacity: .45; cursor: default }
 button:focus-visible { outline: 2px solid var(--vp-c-brand-1) }
 figcaption { margin-top: 12px; font-size: 13px; color: var(--vp-c-text-2); text-align: left }
