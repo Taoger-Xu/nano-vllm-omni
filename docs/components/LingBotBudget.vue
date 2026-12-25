@@ -9,7 +9,7 @@ const weights = 14e9 * 2 / 2 ** 30
 
 <template>
   <figure class="budget">
-    <label>保留的历史块数：{{ blocks }}（{{ blocks * 3 }} 个 Latent 帧）
+    <label>保留的历史 Chunk 数：{{ blocks }}（{{ blocks * 3 }} 个 Latent Frame）
       <input v-model.number="blocks" type="range" min="1" max="6" step="1" />
     </label>
     <div class="bar" aria-hidden="true">
@@ -20,7 +20,7 @@ const weights = 14e9 * 2 / 2 ** 30
       权重 {{ weights.toFixed(2) }} + 历史 KV {{ kv.toFixed(2) }} =
       <b>{{ (weights + kv).toFixed(2) }} GiB</b>
     </output>
-    <figcaption>480 × 832，单请求，BF16。横条满量程为 48 GiB。滑块仅改变估算的驻留历史量，不修改模型窗口。</figcaption>
+    <figcaption>480 × 832，单请求，BF16。横条满量程为 48 GiB。滑块 仅改变估算的驻留历史量，不修改模型窗口。</figcaption>
   </figure>
 </template>
 

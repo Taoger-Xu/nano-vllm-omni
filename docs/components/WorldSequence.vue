@@ -3,22 +3,22 @@
     <div class="lane"><b>客户端</b><b>Stage</b><b>Pipeline</b></div>
     <div class="timeline">
       <div class="request">提交请求</div>
-      <div class="call">准备块 0</div>
+      <div class="call">准备 Chunk 0</div>
       <div class="call">预测与更新 × 4</div>
       <div class="response">写回 KV，解码</div>
       <div class="output">9 帧 · 继续</div>
-      <div class="call">准备块 1</div>
+      <div class="call">准备 Chunk 1</div>
       <div class="call">第 1 次预测</div>
       <div class="request action">右转事件</div>
       <div class="call">继续原条件 × 3</div>
       <div class="response">写回 KV，解码</div>
       <div class="output">12 帧 · 继续</div>
-      <div class="call action">块 2 应用右转</div>
+      <div class="call action">Chunk 2 应用右转</div>
       <div class="call">预测与更新 × 4</div>
       <div class="response">写回 KV，解码</div>
       <div class="output">12 帧 · 结束</div>
     </div>
-    <figcaption>nano 三块请求时序。时间向下推进，突出显示的两行分别表示动作到达和条件生效。省略了请求入口与 Orchestrator 的转发。</figcaption>
+    <figcaption>nano 请求时序（3 个 Chunk）。时间向下推进，突出显示的两行分别表示动作到达和条件生效。省略了请求入口与 Orchestrator 的转发。</figcaption>
   </figure>
 </template>
 

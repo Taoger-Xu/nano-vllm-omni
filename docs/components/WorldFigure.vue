@@ -13,7 +13,7 @@ const frames = [0, 9, 21, 33]
   <figure class="world">
     <template v-if="kind === 'mask'">
       <div class="matrix">
-        <b>读谁 →</b><b>块 0</b><b>块 1</b><b>块 2</b>
+        <b>Query →</b><b>Chunk 0</b><b>Chunk 1</b><b>Chunk 2</b>
         <template v-for="i in 3" :key="i">
           <b>生成 {{ i - 1 }}</b>
           <span v-for="j in 3" :key="j" :class="{ done: j < i, main: j === i }">
@@ -21,7 +21,7 @@ const frames = [0, 9, 21, 33]
           </span>
         </template>
       </div>
-      <figcaption>行表示查询块，列表示键值块。图中假设所有历史均可见。</figcaption>
+      <figcaption>行表示 Query 所在的 Chunk，列表示 KV 所在的 Chunk。图中假设所有历史均可见。</figcaption>
     </template>
     <template v-else-if="kind === 'pages'">
       <div class="strip">
@@ -42,30 +42,30 @@ const frames = [0, 9, 21, 33]
         <div class="down">ARDiffusionEngine ↓</div>
         <div class="main">ARDiffusionModelRunner<br>绑定请求状态 · 分配和释放 KV 页</div>
         <div class="down">↓ 绑定 KV 视图</div>
-        <div class="done">LingBotWorldCausalDMDPipeline<br>准备条件 → 去噪 × 4 → 写回 → 解码<br>↺ 未结束时准备下一块</div>
+        <div class="done">LingBotWorldCausalDMDPipeline<br>准备条件 → 去噪 × 4 → 写回 → 解码<br>↺ 未结束时准备下一个 Chunk</div>
       </div>
-      <div class="down">↓ 每完成一块，返回一组视频帧</div>
-      <figcaption>单 Stage 执行边界。循环发生在阶段内部，视频块通过同一请求流式返回。</figcaption>
+      <div class="down">↓ 每完成一个 Chunk，返回一组视频帧</div>
+      <figcaption>单 Stage 执行边界。循环发生在阶段内部，Chunk 通过同一请求流式返回。</figcaption>
     </template>
     <template v-else-if="kind === 'control'">
       <div class="buttons timing">
-        <button v-for="(label, i) in ['块 1 前', '块 1 去噪中', '块 2 去噪中']" :key="i"
+        <button v-for="(label, i) in ['Chunk 1 前', 'Chunk 1 去噪中', 'Chunk 2 去噪中']" :key="i"
           :aria-pressed="arrival === i" @click="arrival = i">{{ label }}</button>
       </div>
       <div class="row" aria-live="polite">
         <div v-for="n in 3" :key="n" :class="n > arrival + 1 ? 'main' : 'done'">
-          块 {{ n - 1 }}<br>{{ n === 1 ? '静止' : n > arrival + 1 ? '持续右转' : '向前' }}<br>
+          Chunk {{ n - 1 }}<br>{{ n === 1 ? '静止' : n > arrival + 1 ? '持续右转' : '向前' }}<br>
           帧 {{ [0, 9, 21][n-1] }}–{{ [8, 20, 32][n-1] }}
         </div>
       </div>
-      <p aria-live="polite">{{ arrival === 2 ? '本次请求在块 2 结束，右转未生效。' : '右转从块 ' + (arrival + 1) + ' 开始生效，首个受影响的帧索引为 ' + [9, 21][arrival] + '。' }}</p>
-      <figcaption>选择右转速度指令的到达时机。按 nano 拟定的块首锁定规则模拟，帧从 0 编号。</figcaption>
+      <p aria-live="polite">{{ arrival === 2 ? '本次请求在 Chunk 2 结束，右转未生效。' : '右转从 Chunk ' + (arrival + 1) + ' 开始生效，首个受影响的帧索引为 ' + [9, 21][arrival] + '。' }}</p>
+      <figcaption>选择右转速度指令的到达时机。按 nano 方案在每个 Chunk 开始时锁定条件，帧从 0 编号。</figcaption>
     </template>
     <template v-else>
       <div class="row">
         <div v-for="(action, i) in actions" :key="i" :class="{ done: i < block, main: i === block }">
-          块 {{ i }} · {{ action }}<br>
-          {{ i < block ? '已提交' : i === block ? '当前块' : '等待中' }}
+          Chunk {{ i }} · {{ action }}<br>
+          {{ i < block ? '已提交' : i === block ? '当前 Chunk' : '等待中' }}
         </div>
       </div>
       <div class="steps">
@@ -74,16 +74,16 @@ const frames = [0, 9, 21, 33]
         </span>
       </div>
       <div aria-live="polite">
-        <strong>历史 KV 已提交 {{ block }} 块 · 已输出 {{ frames[block] }} 帧</strong>
-        <div v-if="block === 3">三个块全部完成，长请求结束。</div>
-        <div v-else>下一步执行{{ phase === 4 ? '干净 KV 写回和解码，输出 ' + (block ? 12 : 9) + ' 帧' : '块 ' + block + ' 的第 ' + (phase + 1) + ' 次去噪，历史保持不变' }}。</div>
+        <strong>历史 KV 已提交 {{ block }} 个 Chunk · 已输出 {{ frames[block] }} 帧</strong>
+        <div v-if="block === 3">3 个 Chunk 全部完成，长请求结束。</div>
+        <div v-else>下一步执行{{ phase === 4 ? '干净 KV 写回和解码，输出 ' + (block ? 12 : 9) + ' 帧' : 'Chunk ' + block + ' 的第 ' + (phase + 1) + ' 次去噪，历史保持不变' }}。</div>
       </div>
       <div class="buttons">
         <button :disabled="!step" @click="step = 0">重置</button>
         <button :disabled="!step" @click="step--">上一步</button>
         <button :disabled="step === 15" @click="step++">下一步 →</button>
       </div>
-      <figcaption>逐步演示三个块。蓝色表示下一项计算，绿色表示已完成。写回和解码合并展示，点击次数不代表调度次数或耗时。</figcaption>
+      <figcaption>逐步演示 3 个 Chunk。蓝色表示下一项计算，绿色表示已完成。写回和解码合并展示，点击次数不代表调度次数或耗时。</figcaption>
     </template>
   </figure>
 </template>

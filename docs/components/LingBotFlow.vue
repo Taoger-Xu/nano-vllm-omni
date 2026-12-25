@@ -14,7 +14,7 @@ const chain = (x,ys) => ys.slice(1).forEach((y,i)=>wire('M'+x+' '+(ys[i]+20)+' V
 let height, caption
 if (kind === 'model') {
   height = 866
-  caption = '整体架构 · 蓝色为当前块，绿色为跨块状态，橙色回路表示同一块继续去噪。'
+  caption = '整体架构 · 蓝色为当前 Chunk，绿色为跨 Chunk 状态，橙色回路表示同一 Chunk 继续去噪。'
   for (const [x,items] of [
     [110,['Text Prompt','UMT5 Text Encoder','Text Condition']],
     [330,['Initial Image','Wan VAE Encoder','Image Latent + Mask']],
@@ -24,7 +24,7 @@ if (kind === 'model') {
     items.forEach((s,i)=>node(x,ys[i],182,s,i===items.length-1?'input':'plain'))
     chain(x,ys)
   }
-  node(110,224,164,'当前块随机噪声','input')
+  node(110,224,164,'Chunk 噪声','input')
   node(330,224,192,'Channel Concat · 36')
   wire('M192 224 H234'); wire('M330 170 V204')
   group(207,265,246,333,'Causal Video DiT')
@@ -48,9 +48,9 @@ if (kind === 'model') {
   node(330,754,208,'Clean Latent','main')
   node(110,754,180,'Clean KV Writeback','cache')
   wire('M226 754 H200','cache'); wire('M110 734 V406','cache')
-  label(162,622,'供下一块读取','cache')
+  label(162,622,'下一 Chunk','cache')
   node(508,812,236,'Streaming VAE Decoder','main')
-  node(164,812,166,'Video Chunk','cache')
+  node(164,812,166,'Chunk','cache')
   wire('M330 774 V784 H508 V792'); wire('M390 812 H247')
 } else if (kind === 'block') {
   height=843
@@ -78,9 +78,9 @@ if (kind === 'model') {
   label(551,648,'残差 ③','loop')
 } else if (kind === 'attention') {
   height=442
-  caption='第 1 块的自注意力 · 以第 0 块为历史。每个头的逻辑注意力矩阵有 4680 行、9360 列，实际计算无需物化整张矩阵。'
-  node(226,31,316,'当前块 X₁ · 4680 个 Token','main')
-  node(552,31,181,'已提交的块 0','cache')
+  caption='Chunk 1 的自注意力 · 以 Chunk 0 为历史。每个头的逻辑注意力矩阵有 4680 行、9360 列，实际计算无需物化整张矩阵。'
+  node(226,31,316,'当前 Chunk X₁ · 4680 个 Token','main')
+  node(552,31,181,'已提交的 Chunk 0','cache')
   for(const [x,t] of [[91,'Q₁'],[281,'K₁'],[461,'V₁']]) {
     node(x,118,130,t+'|4680 × 128','main')
     wire('M226 51 V73 H'+x+' V98')
@@ -98,12 +98,12 @@ if (kind === 'model') {
   chain(330,[290,352,414])
 } else {
   height=412
-  caption='AR-Diffusion · 横向推进视频时间，纵向推进当前块的采样。绿色箭头传递历史 KV，解码器另行保留时序特征。'
+  caption='AR-Diffusion · 横向推进视频时间，纵向推进当前 Chunk 的采样。绿色箭头传递历史 KV，解码器另行保留时序特征。'
   for (const [i,action,frames] of [[0,'静止','0–8'],[1,'前进','9–20'],[2,'右转','21–32']]) {
     const x=110+i*220
-    label(x,22,'块 '+i+' · '+action,'main')
+    label(x,22,'Chunk '+i+' · '+action,'main')
     node(x,62,178,'噪声 + 当前条件')
-    group(x-91,102,182,137,'块内 DMD × 4')
+    group(x-91,102,182,137,'DMD × 4')
     node(x-7,155,132,'DiT Probe','main')
     node(x-7,211,132,'更新 Latent')
     wire('M'+x+' 82 V135'); wire('M'+x+' 175 V191')
