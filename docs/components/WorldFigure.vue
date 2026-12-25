@@ -24,7 +24,7 @@ const frames = [0, 9, 21, 33]
         <div class="done">重新计算并保存 KV<br>供下一块读取</div>
         <div>流式 VAE 解码<br>把画面交给用户</div>
       </div>
-      <figcaption>图 1 · 条件编码、块内去噪与块末写回。</figcaption>
+      <figcaption>条件编码、块内去噪与块末写回。</figcaption>
     </template>
     <template v-else-if="kind === 'mask'">
       <div class="matrix">
@@ -36,7 +36,7 @@ const frames = [0, 9, 21, 33]
           </span>
         </template>
       </div>
-      <figcaption>图 2 · 行表示查询块，列表示键值块。图中假设所有历史均可见。</figcaption>
+      <figcaption>行表示查询块，列表示键值块。图中假设所有历史均可见。</figcaption>
     </template>
     <template v-else-if="kind === 'pages'">
       <div class="strip">
@@ -47,7 +47,7 @@ const frames = [0, 9, 21, 33]
       <div class="strip">
         <span v-for="(id, i) in [5, 8, 2, 9, 4, 1]" :key="id" :class="i < 2 ? 'main' : 'done'">页 {{ id }}</span>
       </div>
-      <figcaption>图 4 · 上排是逻辑历史，下排是物理页号。示例按一格一页绘制，实际每帧可占多页。</figcaption>
+      <figcaption>上排是逻辑历史，下排是物理页号。示例按一格一页绘制，实际每帧可占多页。</figcaption>
     </template>
     <template v-else-if="kind === 'stage'">
       <div class="row"><div>首帧与 Prompt<br>建立长请求</div><div>相机事件<br>更新同一请求</div></div>
@@ -60,7 +60,7 @@ const frames = [0, 9, 21, 33]
         <div class="done">LingBotWorldCausalDMDPipeline<br>准备条件 → 去噪 × 4 → 写回 → 解码<br>↺ 未结束时准备下一块</div>
       </div>
       <div class="down">↓ 每完成一块，返回一组视频帧</div>
-      <figcaption>图 5 · 单 Stage 执行边界。循环发生在阶段内部，视频块通过同一请求流式返回。</figcaption>
+      <figcaption>单 Stage 执行边界。循环发生在阶段内部，视频块通过同一请求流式返回。</figcaption>
     </template>
     <template v-else-if="kind === 'control'">
       <div class="buttons timing">
@@ -74,7 +74,7 @@ const frames = [0, 9, 21, 33]
         </div>
       </div>
       <p aria-live="polite">{{ arrival === 2 ? '本次请求在块 2 结束，右转未生效。' : '右转从块 ' + (arrival + 1) + ' 开始生效，首个受影响的帧索引为 ' + [9, 21][arrival] + '。' }}</p>
-      <figcaption>图 6 · 选择右转速度指令的到达时机。按 nano 拟定的块首锁定规则模拟，帧从 0 编号。</figcaption>
+      <figcaption>选择右转速度指令的到达时机。按 nano 拟定的块首锁定规则模拟，帧从 0 编号。</figcaption>
     </template>
     <template v-else>
       <div class="row">
@@ -98,7 +98,7 @@ const frames = [0, 9, 21, 33]
         <button :disabled="!step" @click="step--">上一步</button>
         <button :disabled="step === 15" @click="step++">下一步 →</button>
       </div>
-      <figcaption>图 3 · 逐步演示三个块。蓝色表示下一项计算，绿色表示已完成。写回和解码合并展示，点击次数不代表调度次数或耗时。</figcaption>
+      <figcaption>逐步演示三个块。蓝色表示下一项计算，绿色表示已完成。写回和解码合并展示，点击次数不代表调度次数或耗时。</figcaption>
     </template>
   </figure>
 </template>

@@ -16,7 +16,7 @@
 | **2. 纯图像扩散模型** | 2D DiT + 2D VAE | Qwen-Image、FLUX、Stable Diffusion 3、Ovis-Image、LongCat-Image、Hunyuan Image | `DiffusionStage (4D Latents)` | **`FLUX.2-klein` / `SD3.5-Medium` / `Qwen-Image`** |
 | **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（准备接入🚧） |
 | **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | **`BAGEL-7B-MoT`**（或轻量化 AR+DiT） |
-| **5. 世界模型与具身智能** | 因果分块视频扩散 + 相机/动作策略 | LingBot-World 2.0、DreamZero、Cosmos 3 | `Condition/Policy Stage ↔ Causal DiffusionStage` | **`LingBot-World` (1.3B/14B) / `Cosmos-Predict` 轻量版** |
+| **5. 世界模型与具身智能** | 因果分块视频扩散 + 相机/动作策略 | LingBot-World 2.0、DreamZero、Cosmos 3 | `Condition/Policy Stage ↔ Causal DiffusionStage` | **[LingBot-World 2.0（14B）](./LingBot-World-integration) / `Cosmos-Predict` 轻量版** |
 
 ---
 

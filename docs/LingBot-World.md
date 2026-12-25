@@ -3,28 +3,68 @@ description: LingBot-World 2.0 Causal Fast 的分块因果注意力、DMD 采样
 ---
 
 <script setup>
+import ARDiffusionArchitecture from './components/ARDiffusionArchitecture.vue'
+import WorldSequence from './components/WorldSequence.vue'
 import WorldFigure from './components/WorldFigure.vue'
 </script>
 
 # LingBot-World 2.0：分块扩散与实时交互
 
-**块间自回归，块内扩散。** vLLM-Omni 用一个 Diffusion Stage 执行整段生成。一个长请求持续接收相机控制，每完成一个块就返回一组视频帧。
+一个请求要生成 33 帧。第 9 帧返回后，用户开始向前移动。第二块还在去噪，用户又发来右转指令。**谁接收动作？谁决定它何时生效？谁保证历史 KV 只写入一次？**
 
-本文对应 [vLLM-Omni `ac8feb0` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。以下参数限定于该版本的标准写回路径。
+这三个问题分别落在请求调度、模型执行和缓存管理上。先看 nano 的目标架构，再沿一次真实的分块计算解释每条连接。
 
-## 从视频生成到可交互生成
+## 1. 架构总览：从调度到模型 {#architecture}
 
-普通整段视频扩散在采样开始时确定输出时间范围，所有时间位置一起去噪。即使把完成的视频分段发送给客户端，之后收到的动作也无法改变已生成的内容。LingBot-World 将时间轴划分为连续的 **Chunk（视频块）**。上一块完成后，模型可以结合最新相机条件生成下一块。
+<ARDiffusionArchitecture />
 
-| 模型 | 一轮生成的对象 | 下一轮需要保留什么 |
+**读图时先沿中间一条路径走。** Orchestrator 调用 Stage 的 `step()`，Stage 通过约定的方法调用已注入的 `LingBotWorldPipeline`。Pipeline 再组织相机处理、DiT 和流式 VAE。两侧的请求状态和 KV 由 Stage 持有，跨多次调度复用。
+
+图中蓝色的 `ARDiffusionPipelineProtocol` 是 Python 类型契约。运行时，Stage 直接调用具体 Pipeline，没有额外一次网络计算或消息转发。虚线只描述接口与实现的关系，Vidu S3 与 DreamZero 是后续验证接口通用性的候选。
+
+| 抽象 | 解决的问题 | 以第二块为例 |
 |---|---|---|
-| [Qwen2.5-Omni](./Qwen2.5-Omni-3B) 的语言主干 | 一个文本 Token | 之前位置的 Attention KV |
-| LingBot-Video 的整段扩散 | 整段视频的一次去噪更新 | 更新后的整段 Latent、采样进度 |
-| LingBot-World 2.0 | 一个块内多次去噪，再推进视频时间 | 已提交的视频 KV、相机状态、VAE 时序特征 |
+| `Orchestrator` | 哪个请求可以推进，输出交给谁 | 路由动作，转发未结束的视频输出 |
+| `CausalDiffusionStage` | 该继续去噪、交付一块还是结束请求 | 第四次更新后触发写回和解码 |
+| `CausalDiffusionRequestState` | 两次调度之间保留什么进度 | `chunk_idx=1`，`step_in_chunk=2` 表示第二块已完成两步 |
+| `VideoKVCache` | 哪些历史能被后续计算读取 | 四次预测都读取第一块的 KV |
+| `LingBotWorldPipeline` | 模型怎样计算 | 把位姿转为射线特征，执行 DMD 采样并解码 |
 
-[初代 LingBot-World](https://github.com/Robbyant/lingbot-world) 包含 Base 与 Fast 等版本。本文讨论的 [v2 Causal Fast](https://github.com/Robbyant/lingbot-world-v2) 支持相机控制下的因果分块生成。这里的“交互”具体指改变观察位置和方向，模型根据视觉历史预测新视角的画面。物体能否在长时间遮挡后准确重现，仍需用回访轨迹验证。
+### 为什么单个 forward 不够？
 
-## 1. 模型结构与输入
+仓库现有的 [DiffusionTransformerProtocol](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/stages/diffusion_stage.py) 约定一次主干前向。普通扩散请求完成整轮去噪后就能结束。视频世界模型每轮完成后还要提交历史、输出部分结果，并继续处理下一块。
+
+如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Stage 只依赖下面六个操作。
+
+| nano 拟议方法 | 调用边界 | LingBot-World 的实现职责 |
+|---|---|---|
+| `prepare_encode` | 一个请求一次 | 编码文本和图像，准备首块 |
+| `prepare_next_chunk` | 每个后续块一次 | 读取最新相机条件，选取当前噪声切片 |
+| `denoise_step` | 每次预测 | 调用 DiT，读取已提交历史 |
+| `step_scheduler` | 每次预测后 | 更新 Latent，递增块内进度 |
+| `post_decode` | 当前块去噪完成 | 提交干净 KV，推进流式 VAE 并返回视频 |
+| `close_session` | 结束、取消或异常 | 清理模型侧状态，Stage 回收缓存资源 |
+
+## 2. 上游如何用一个 Stage 执行两层循环
+
+本文对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。以下参数限定于该版本的标准写回路径。
+
+<WorldFigure kind="stage" />
+
+[拓扑配置](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/model_executor/models/lingbot_world/pipeline.py)仅声明 `stage_id=0`。[模型 Pipeline](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py) 将生成拆成准备、预测、更新、解码等操作。
+
+**块间自回归，块内扩散。** 外层每轮追加一段视频，内层多次更新同一段 Latent。整个循环都在扩散执行路径内运行，无需单独的语言模型 ARStage 去计算词表概率。
+
+| vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
+|---|---|
+| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 首版由一个 Stage 承担执行和请求资源管理 |
+| `SupportsARDiffusionPipeline` 与分步执行接口 | 提取执行方法到拟议 Protocol，缓存规格和绑定另行处理 |
+| `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
+| `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
+
+上游组件和 nano 类型并非逐个对应。尤其要区分图中的**通用执行层**与模型内部的多个神经网络模块。只有需要独立调度和传输中间结果时，才考虑把 VAE 拆到单独的 GenStage。
+
+## 3. Pipeline 内部：条件如何进入 DiT
 
 <WorldFigure kind="model" />
 
@@ -61,9 +101,9 @@ for chunk_idx in range(num_chunks):
 
 这里有两条独立的跨块依赖。DiT 读取历史来预测下一段内容，VAE 使用前一段的解码特征还原连续画面。已经展示给用户的 RGB 帧无需重新编码后再送回主干。
 
-[相机编码源码](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/camera.py) · [Transformer 实现](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/transformer.py)
+[相机编码源码](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/camera.py) · [Transformer 实现](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/transformer.py)
 
-## 2. 块内去噪与历史提交
+## 4. 历史 KV：什么可以写入下一块？
 
 生成块 1 时，各层 Attention 的查询 $Q_1$ 来自当前块，键和值包含可见历史和当前块。省略位置编码和掩码，可写为
 
@@ -75,7 +115,7 @@ $$
 
 <WorldFigure kind="mask" />
 
-当前块包含 **3 个 Latent 帧**。每次去噪都会改变当前 Latent，因此四次预测产生的临时 KV 不能作为四段历史追加。[DMD 块执行器](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/dmd_block.py)在最后一次更新后，用干净 Latent 再做一次前向计算，提交一次历史 KV。
+当前块包含 **3 个 Latent 帧**。每次去噪都会改变当前 Latent，因此四次预测产生的临时 KV 不能作为四段历史追加。[DMD 块执行器](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py)在最后一次更新后，用干净 Latent 再做一次前向计算，提交一次历史 KV。
 
 ### 第四次预测为何还不能直接写回
 
@@ -101,13 +141,13 @@ DMD（Distribution Matching Distillation）蒸馏让该权重使用四步采样�
 
 因果 VAE 首次解码单独处理首帧，后续每个 Latent 帧还原 4 帧。解码器跨块保留时间卷积特征，避免每块都重复首帧初始化。演示只模拟执行顺序，未加载权重。
 
-## 3. 历史窗口与分页
+### 从正确性到显存管理
 
 **窗口决定哪些历史可见，页表决定它们存在哪里。** Attention Sink 固定保留早期位置，滑动窗口保留近期位置。实际窗口大小和相机历史检索策略取决于模型配置。
 
 <WorldFigure kind="pages" />
 
-模型通过 `ARDiffusionKVCacheSpec` 声明层数、KV 头数、每帧 Token 数、提交粒度、窗口和临时空间需求。Runner 管理物理页，只在执行期间向 Pipeline 绑定 KV 视图。[缓存契约](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/docs/design/ar_diffusion_pipeline_capability.md) · [分页后端](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/docs/design/feature/ar_diffusion_kv_backends.md)
+模型通过 `ARDiffusionKVCacheSpec` 声明层数、KV 头数、每帧 Token 数、提交粒度、窗口和临时空间需求。Runner 管理物理页，只在执行期间向 Pipeline 绑定 KV 视图。[缓存契约](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/ar_diffusion_pipeline_capability.md) · [分页后端](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/feature/ar_diffusion_kv_backends.md)
 
 ### 缓存容量怎样估算
 
@@ -128,28 +168,7 @@ $$
 
 显存预算还要另计临时空间、文本 KV、相机历史、VAE 特征与物理页取整开销。排查显存增长时，应分别记录已生成的总帧数和仍驻留在缓存中的帧数。
 
-## 4. vLLM-Omni 的单 Stage 执行
-
-### 自回归为什么没有单独的 ARStage
-
-这里没有独立的词表采样步骤。产生下一块所需的预测、采样更新和历史写回都由同一套视频扩散计算完成。若把外层循环拆成语言模型的 ARStage，就要额外适配 Token ID、Logits、采样器和按 Token 追加的缓存接口。
-
-上游以可单独调度的执行边界划分 Stage。Orchestrator 路由请求和输出，Runner 管理缓存的分配与绑定，Pipeline 解释相机条件并调用具体网络。网络模块数量不决定 Stage 数量。
-
-<WorldFigure kind="stage" />
-
-[拓扑配置](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/model_executor/models/lingbot_world/pipeline.py)仅声明 `stage_id=0`。[模型 Pipeline](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/pipeline.py) 的执行顺序如下。
-
-| 时机 | 方法 | 状态变化 |
-|---|---|---|
-| 请求开始 | `prepare_encode` | 编码静态条件，准备首块 |
-| 每次预测 | `denoise_step` | 读取历史 KV，预测当前块的去噪结果 |
-| 每次更新 | `step_scheduler` | 更新 Latent，递增 `step_in_chunk` |
-| 块末 | `post_decode` | 提交干净 KV，更新 VAE 状态，输出视频 |
-| 继续生成 | `prepare_next_chunk` | 推进时间位置，准备下一块条件与噪声 |
-| 结束或失败 | `close_ar_diffusion_session` | 清理模型状态，Runner 释放缓存 |
-
-## 5. 实时交互与会话生命周期
+## 5. 实时请求：动作到达与生效
 
 | 模式 | 请求边界 | 控制输入 |
 |---|---|---|
@@ -157,10 +176,19 @@ $$
 | LingBot 实时 Stepwise | 一个长请求，多次输出 | `WS /v1/realtime/video` 接收 `session.interaction` |
 | 上游通用 Tick | 每块一次请求，跨请求保留 Session | 通过独立 `session_id` 关联历史 |
 
-实时路径由客户端将按键转换成 SE(3) 平移和旋转。LingBot v2 使用请求 ID 关联相机、KV 和 VAE 状态，生命周期随请求结束。[实时会话说明](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/docs/design/feature/realtime_ar_diffusion.md)
+实时路径由客户端将按键转换成 SE(3) 平移和旋转。LingBot v2 使用请求 ID 关联相机、KV 和 VAE 状态，生命周期随请求结束。[实时会话说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/feature/realtime_ar_diffusion.md)
 
-### 一条控制事件如何影响输出
+### 同一个请求内，动作什么时候生效？
 
+nano 首版建议在块首固定相机条件。若块 1 去噪期间收到右转，让当前块按原条件完成，在准备块 2 时应用新动作。这样四次预测与最终写回使用同一套条件。速度事件取最新值，位姿增量则按到达顺序合成。
+
+<WorldSequence />
+
+这张图采用 nano 拟议策略。上游实时接口定义了如何传递控制，实际响应还取决于事件处理、分块进度和播放缓冲。可以在下图切换同一条指令的到达时机。
+
+<WorldFigure kind="control" />
+
+::: details 查看上游 session.interaction 控制消息
 下面是上游实时协议中的速度控制示例。客户端将按键转换为平移向量和旋转四元数。此处沿正 Z 方向移动，旋转保持不变。
 
 ```json
@@ -182,83 +210,37 @@ $$
   }
 }
 ```
+:::
 
-一次交互涉及三个不同的进度。事件 ID 标识输入，`chunk_idx` 标识输出时间段，`step_in_chunk` 标识当前去噪进度。一块生成期间可能收到多个事件，也可能没有新事件。服务需要保留相机状态，才能把事件转换成连续轨迹。
+## 6. nano 最小改动与验证
 
-流式输入和流式输出可以分别验证。先回放固定轨迹，检查每完成一块就能收到视频。再保持请求活跃，在运行中改变相机方向，检查后续块是否使用更新后的条件。只做第一项无法验证交互。
-
-## 6. nano 接入方案（规划）
-
-首版采用单请求、单 Stage、连续 KV。沿用 [BaseStage 与 Orchestrator 接口](./interfaces)，将相机几何、DMD 和 VAE 留在模型目录。
-
-### 现有接口与缺口
+### 使块结束和请求结束各自独立
 
 现有 `DiffusionStage.step()` 在整轮去噪结束后设置 `finished=True`。世界模型需要区分两个事件：**块完成时返回视频，请求完成时才释放全部状态**。现有 `OmniOutput` 已经携带 `video`、`fps`、`chunk_idx` 和 `finished`，输出格式可以沿用。
 
-`BaseStage.update_request()` 为运行中更新预留了入口。还需要把用户的控制事件送到活跃请求，并实现模型侧的条件更新。以下类型名和接口属于 nano 设计建议，尚未接入真权重。
-
-| 模块 | 最小改动 |
-|---|---|
-| Engine / Orchestrator | 将外部动作按 `req_id` 路由到 `update_request()` |
-| `CausalDiffusionStage` | 维护 `chunk_idx` 和 `step_in_chunk`。前三步返回空列表，第四步后写回、解码、输出，仅末块标记 `finished=True` |
-| `ARDiffusionPipelineProtocol` | 对齐上游准备、预测、更新、解码与清理方法 |
-| `VideoKVCache` | 分离历史读取和块末提交。先验证连续张量，再加入窗口和分页 |
-| `LingBotWorldState` | 保存条件、相机位姿、随机数生成器和 VAE 状态。结束、异常或取消时清理 |
-
-**动作生效规则建议**：块开始时固定条件，块内新事件留给下一块。速度取最新值，位姿增量按顺序合成。只有需要独立调度解码时，再拆成 `CausalDiffusionStage → GenStage`。
-
-<WorldFigure kind="control" />
-
-### 一次 step 的执行边界
-
-下列伪代码保留现有逐步调度方式。每次调用只做一次去噪预测。块末调用额外完成写回和解码，外层在两次调用之间可以接收动作。
+`BaseStage.update_request()` 为运行中更新预留了入口。还需要把用户的控制事件送到活跃请求，并实现模型侧的条件更新。
 
 ```python
-def step(self):
-    state = self.current
-    if state.step_in_chunk == 0:
-        self.pipeline.prepare_next_chunk(state, self.take_updates())
-
-    pred = self.pipeline.denoise_step(state)
-    self.pipeline.step_scheduler(state, pred)  # 更新 Latent 并递增块内步数
-    if state.step_in_chunk < len(state.schedule):
-        return []
-
-    video = self.pipeline.post_decode(state)  # 提交一次历史并解码
-    last = state.chunk_idx + 1 == state.num_chunks
-    output = self.make_output(state, video, finished=last)
-    if last:
-        self.release(state)
+# nano 调度伪代码，省略初始化、取消和异常清理
+if state.step_in_chunk == 0:
+    apply_pending_updates(state)
+    if state.chunk_idx == 0:
+        pipeline.prepare_encode(state)
     else:
-        state.chunk_idx += 1
-        state.step_in_chunk = 0
-    return [output]
+        pipeline.prepare_next_chunk(state)
+
+pred = pipeline.denoise_step(state)
+pipeline.step_scheduler(state, pred)
+if state.step_in_chunk < len(state.timesteps):
+    return []
+
+video = pipeline.post_decode(state)
+return emit_and_advance(state, video)
 ```
 
-这里假定请求初始化只准备静态条件，由首次 `step()` 准备块 0。实现时必须避免首块被准备两次。取消、异常与正常结束应共用释放逻辑，清除待处理动作、KV、VAE 状态和随机数生成器引用。
+`emit_and_advance` 先用当前块编号构造输出。还有下一块时，保留请求和 KV，递增块编号并将去噪计数归零。末块、异常和取消路径都必须释放资源。
 
-### 目录与演进顺序
-
-```text
-nano_vllm_omni/
-├── stages/causal_diffusion/
-│   ├── stage.py       # 通用块进度、执行协议与生命周期
-│   └── kv_cache.py    # 历史读取、提交与释放
-└── models/lingbot_world/
-    ├── engine.py      # 请求、控制更新与输出
-    ├── pipeline.py    # 条件、采样和解码装配
-    ├── camera.py      # 相机轨迹与几何编码
-    ├── transformer.py # 因果视频主干
-    ├── scheduler.py   # DMD 采样更新
-    └── vae.py         # 时序编解码状态
-```
-
-1. **连续 KV**。用单请求和固定轨迹跑通三个块。保留重算历史的参考路径，先验证写回时机。
-2. **有界历史**。加入 Sink 和近期窗口，用超过窗口长度的轨迹验证淘汰。物理存储可以复用，但时间位置必须遵循模型的位置编码规则。
-3. **分页 KV**。保持读取和提交接口不变，替换存储后端。底层分配器可以评估复用，视频块的临时 KV 和提交逻辑仍独立处理。
-4. **按测量结果拆分解码**。如果需要单独调度 VAE，可通过 Connector 传递 Latent，并为 GenStage 增加按请求维护的解码状态。单卡拆分后还要测量是否真正发生计算重叠。
-
-## 7. 正确性与性能验证
+三块请求共调用 **12 次 Stage.step()、15 次 DiT 前向、3 次 VAE 解码**。三次输出依次包含 9、12、12 帧，只有第三次标记 `finished=True`。这是最小 CPU 回归测试可以直接核对的执行记录。
 
 ### 对齐实验
 
@@ -285,7 +267,10 @@ nano_vllm_omni/
 
 | 入口 | 建议跟踪的对象 |
 |---|---|
-| [部署 YAML](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/deploy/lingbot_world_v2_stepwise.yaml) → [Stage 配置](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/model_executor/models/lingbot_world/pipeline.py) | 单阶段拓扑和执行参数 |
-| [Pipeline](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/pipeline.py) → [DMD Block](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/dmd_block.py) | 一次预测、一次更新和一次块末提交 |
-| [动作解析](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/actions.py) → [相机编码](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/vllm_omni/diffusion/models/lingbot_world/camera.py) | 控制事件到射线特征的转换 |
-| [Runner 契约](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/docs/design/ar_diffusion_pipeline_capability.md) → [KV 后端](https://github.com/vllm-project/vllm-omni/blob/ac8feb01ba62cd64b3bbd6d08f068f44fa0d96d6/docs/design/feature/ar_diffusion_kv_backends.md) | 请求绑定、缓存所有权和异常释放 |
+| [部署 YAML](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/deploy/lingbot_world_v2_stepwise.yaml) → [Stage 配置](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/model_executor/models/lingbot_world/pipeline.py) | 单阶段拓扑和执行参数 |
+| [Pipeline](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py) → [DMD Block](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py) | 一次预测、一次更新和一次块末提交 |
+| [动作解析](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/actions.py) → [相机编码](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/camera.py) | 控制事件到射线特征的转换 |
+| [Runner 契约](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/ar_diffusion_pipeline_capability.md) → [KV 后端](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/feature/ar_diffusion_kv_backends.md) | 请求绑定、缓存所有权和异常释放 |
+
+
+下一步阅读 [接入设计与验收计划](./LingBot-World-integration)，核对 36 通道输入、每块 4680 个 Token 的推导、显存估算器及 M1–M5 验收标准。

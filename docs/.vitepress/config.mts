@@ -28,6 +28,7 @@ export default defineConfig({
       { text: '模型实战', items: [
         { text: 'Qwen2.5-Omni-3B', link: '/Qwen2.5-Omni-3B' },
         { text: 'LingBot-World 2.0', link: '/LingBot-World' },
+        { text: 'LingBot-World 接入设计', link: '/LingBot-World-integration' },
       ] },
       { text: '路线图', link: '/roadmap' },
     ],
@@ -49,6 +50,7 @@ export default defineConfig({
         items: [
           { text: 'Category 1: Qwen2.5-Omni-3B（全模态语音）', link: '/Qwen2.5-Omni-3B' },
           { text: 'Category 5: LingBot-World 2.0（交互式世界模型）', link: '/LingBot-World' },
+          { text: 'LingBot-World 接入设计与验收', link: '/LingBot-World-integration' },
         ],
       },
       {
