@@ -104,6 +104,28 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       wire('M330 624 V647')
       node(330,667,270,'返回单步结果')
       return [697,'每次调用均解除绑定。未完成的请求继续持有 KV。异常时退出绑定作用域后再释放请求。']
+    case 'spec-fields':
+      group(5,6,228,273,'Transformer Config')
+      group(245,6,230,273,'Video Geometry')
+      group(487,6,228,273,'AR-Diffusion Config')
+      node(119,64,190,'num_layers = 40')
+      node(130,146,174,'num_kv_heads = 40')
+      node(140,228,154,'head_dim = 128')
+      node(360,64,196,'480 × 832')
+      node(360,126,196,'VAE Compression = 8')
+      node(360,188,196,'Patch Size = 2 × 2')
+      node(360,250,210,'tokens_per_frame = 1560')
+      chain(360,[64,126,188,250])
+      node(601,96,198,'frames_per_chunk = 3')
+      node(601,216,162,'dtype = BF16')
+      node(360,384,312,'ARDiffusionKVCacheSpec','spec')
+      wire('M24 64 H15 V344 H238 V364')
+      wire('M43 146 H34 V322 H278 V364')
+      wire('M140 248 V300 H318 V364')
+      wire('M360 270 V364')
+      wire('M700 96 H707 V332 H484 V364')
+      wire('M601 236 V304 H422 V364')
+      return [418,'单卡 BF16 下，每个 Latent Frame 包含 30 × 52 = 1560 个 Token，每个 Chunk 包含 4680 个 Token。',720]
     case 'spec':
       row(32,['Model Config','Pipeline','KVCacheSpec'],'main')
       wire('M213 32 H229'); wire('M431 32 H447')

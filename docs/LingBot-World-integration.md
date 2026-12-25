@@ -142,9 +142,9 @@ Runner 按请求 ID 选择 Session，校验当前 Chunk 和采样进度，再将
 
 ### ARDiffusionKVCacheSpec：本地缓存规格
 
-<LingBotFlow kind="spec" />
+<LingBotFlow kind="spec-fields" />
 
-每个 Rank 根据本地 KV Head 数、Head Dim、层数、窗口长度和精度计算缓存容量。
+每个 Rank 按本地 KV Head 数计算存储需求。下表按 18 个 Latent Frame 的历史容量估算。
 
 | 480 × 832，BF16 | 单卡 | TP2 每个 Rank（按 KV Head 均分） |
 |---|---:|---:|
@@ -156,6 +156,8 @@ Runner 按请求 ID 选择 Session，校验当前 Chunk 和采样进度，再将
 | 历史 KV 理论容量 | 21.42 GiB | 10.71 GiB |
 
 TP2 一列仅说明分片后的本地几何。SP 的缓存布局取决于 Attention Backend，不能直接将单卡容量除以 SP Size。
+
+<LingBotFlow kind="spec" />
 
 ### ARDiffusionKVState：请求级缓存状态
 
