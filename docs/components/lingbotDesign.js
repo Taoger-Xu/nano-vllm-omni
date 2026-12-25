@@ -155,6 +155,25 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       node(330,165,202,'Paged Allocation')
       wire('M447 102 H431'); wire('M548 122 V165 H431','loop')
       return [198,'Pipeline 声明本地几何参数，Runner 选定存储后端并分配容量。']
+    case 'session-state': {
+      node(348,30,224,'ARDiffusionSession','main')
+      const branches = [
+        [118, 'model_state', '模型计算状态', ['Latent', 'Timestep', 'Camera Condition', 'Generator']],
+        [348, 'kv_state', '历史状态', ['History KV', 'Committed Frames', 'Committed Chunks']],
+        [578, 'expected_position', '执行校验', ['Expected Chunk', 'Expected Step']],
+      ]
+      fork(348,50,branches.map(([x]) => x),96)
+      for (const [x, field, title, items] of branches) {
+        node(x,116,194,field,field === 'kv_state' ? 'spec' : 'input')
+        group(x-110,172,220,264,title)
+        items.forEach((item, i) => {
+          const y = 230 + i*58 + (4-items.length)*29
+          node(x+12,y,174,item)
+          wire('M'+x+' 136 V154 H'+(x-96)+' V'+y+' H'+(x-75))
+        })
+      }
+      return [444,'expected_position 校验下一条 StepCommand。kv_state 的进度只在整个 Chunk 完成 Commit 后推进。',696]
+    }
     case 'sessions':
       node(330,30,268,'ARDiffusionModelRunner','main')
       node(330,90,268,'共享只读 KVCacheSpec')

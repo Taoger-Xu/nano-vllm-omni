@@ -161,6 +161,10 @@ TP2 一列仅说明分片后的本地几何。SP 的缓存布局取决于 Attent
 
 ### ARDiffusionKVState：请求级缓存状态
 
+<LingBotFlow kind="session-state" />
+
+例如，Chunk 0 已提交，Chunk 1 即将执行第三次 Probe。此时 `expected_position = (1, 2)`，`kv_state` 中的历史仍为 1 个 Chunk、3 个 Latent Frame，共 4680 个 Token。
+
 <LingBotFlow kind="sessions" />
 
 累计提交帧数决定后续 Chunk 的时间位置。窗口滚动只改变驻留帧集合，累计进度持续递增。
