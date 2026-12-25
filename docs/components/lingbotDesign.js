@@ -1,4 +1,4 @@
-// 接入设计图使用统一的 660 单位画布，坐标指向节点中心。
+// 接入设计图使用默认的 660 单位画布，坐标指向节点中心。
 export function drawDesign(kind, { node, wire, label, group, chain }) {
   const column = (x, y, w, items, gap = 62) => {
     items.forEach((text, i) => node(x, y + i * gap, w, text, i === 0 ? 'main' : 'plain'))
@@ -11,11 +11,20 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
     case 'entry':
-      node(330,28,256,'LingBotWorldEngine','main')
-      fork(330,48,[163,497],92)
-      column(163,112,268,['初始化 · from_pretrained','读取配置与权重位置','装配 Pipeline 与执行后端','创建 Stage 和 Orchestrator'])
-      column(497,112,268,['运行 · User API','generate / stream / submit','update_camera / step / abort','OmniOutput → 用户结果'])
-      return [328,'模型入口统一配置和用户 API。多进程部署时，各 Worker 在本地加载权重。']
+      node(405,30,226,'LingBotWorldEngine','main')
+      fork(405,50,[87,228,359,479,611,750],103)
+      node(87,123,158,'加载 Model Config')
+      node(228,123,108,'加载模型权重')
+      node(359,123,134,'创建 Pipeline')
+      node(479,123,86,'装配 Stage')
+      node(611,123,158,'创建 Orchestrator')
+      node(750,123,100,'User API','input')
+      fork(750,143,[399,501,627,754],196)
+      node(399,216,98,'generate')
+      node(501,216,86,'stream')
+      node(627,216,146,'update_camera')
+      node(754,216,88,'abort')
+      return [250,'LingBotWorldEngine 负责五项装配工作，并通过 User API 提供四个操作。箭头表示职责归属。',810]
     case 'topology':
       node(330,28,224,'Orchestrator','main')
       fork(330,48,trio,88)

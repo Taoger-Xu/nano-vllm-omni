@@ -12,7 +12,7 @@ const wire = (d,tone='base') => edges.push({d,tone})
 const label = (x,y,text,tone='base') => labels.push({x,y,text,tone})
 const group = (x,y,w,h,text) => groups.push({x,y,w,h,text})
 const chain = (x,ys) => ys.slice(1).forEach((y,i)=>wire('M'+x+' '+(ys[i]+20)+' V'+(y-20)))
-let height, caption
+let height, caption, width = 660
 if (kind === 'chunks') {
   height = 424
   caption = '横向看 AR，纵向看 Diffusion。每列的 3 个 Latent Frame 同步更新，只有最终的 Clean KV 会传给后续 Chunk。'
@@ -167,6 +167,7 @@ if (kind === 'chunks') {
  } else if (kind !== 'ar') {
   const design = drawDesign(kind, { node, wire, label, group, chain })
   height = design[0]
+  width = design[2] ?? width
   caption = design[1]
 } else {
   height=412
@@ -194,7 +195,7 @@ const colors = { binding:'var(--vp-c-green-1)', base:'var(--vp-c-text-2)', main:
 <template>
   <figure class="flow">
     <button type="button" class="open" @click="dialog.showModal()" :aria-label="'放大查看：'+caption">
-      <svg :viewBox="'0 0 660 '+height" role="img" :aria-label="caption">
+      <svg :viewBox="'0 0 '+width+' '+height" role="img" :aria-label="caption">
         <defs>
           <marker v-for="(color,key) in colors" :key="key" :id="kind+'-'+key" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
             <path d="M0 0 L6 3 L0 6Z" :fill="color" />
@@ -219,7 +220,7 @@ const colors = { binding:'var(--vp-c-green-1)', base:'var(--vp-c-text-2)', main:
     <figcaption>{{ caption }}</figcaption>
     <dialog ref="dialog" aria-label="放大架构图" @click.self="dialog.close()">
       <button class="close" @click="dialog.close()">关闭 ×</button>
-      <div class="scroll"><svg :viewBox="'0 0 660 '+height"><use :href="'#chart-'+kind" /></svg></div>
+      <div class="scroll"><svg :style="{ minWidth: width + 'px' }" :viewBox="'0 0 '+width+' '+height"><use :href="'#chart-'+kind" /></svg></div>
     </dialog>
   </figure>
 </template>
@@ -242,5 +243,5 @@ dialog { margin: auto; border: 0; padding: 14px; background: var(--vp-c-bg); col
 dialog::backdrop { background: #0009 }
 .close { display: block; margin: 0 0 8px auto; padding: 4px 10px; color: var(--vp-c-brand-1) }
 .scroll { overflow: auto; max-height: 78vh }
-.scroll svg { min-width: 660px }
+
 </style>
