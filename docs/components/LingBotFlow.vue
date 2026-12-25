@@ -237,7 +237,9 @@ text:not([fill]) { fill: var(--vp-c-text-1) }
 rect { stroke: var(--vp-c-divider); fill: var(--vp-c-bg) }
 .area { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
 g.spec rect { fill: #fef3c7; stroke: #d97706 }
-g.spec text { fill: #111; font-weight: 650 }
+g.kv-read rect { fill: #dbeafe; stroke: #60a5fa }
+g.kv-write rect { fill: #dcfce7; stroke: #4ade80 }
+g.kv-read text, g.kv-write text, g.spec text { fill: #111; font-weight: 650 }
 g.main rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1) }
 g.cache rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1) }
 g.input rect { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }

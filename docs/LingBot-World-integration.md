@@ -241,6 +241,10 @@ ARDiffusionPipelineProtocol 约定模型如何声明缓存需求、接收 KV、�
 
 **相机与文本都不计入 36 个输入通道。** 文本由 UMT5 编码为 4096 维特征，通过交叉注意力注入。相机内外参生成每个像素的 Plücker 射线特征，重排到视频网格后，为各层生成缩放量和偏移量。
 
+在单卡、单 Session 下，`write_layer` 接收的 K、V 形状均为 `[4680, 40, 128]`。提交两个 Chunk 后，`read` 返回的 K、V 形状均为 `[9360, 40, 128]`。
+
+<LingBotFlow kind="video-kv" />
+
 ### 单层计算顺序
 
 以下按[上游 Transformer 常规路径](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/transformer.py)整理。40 层依次执行，隐藏维度为 5120，FFN 中间维度为 13824。

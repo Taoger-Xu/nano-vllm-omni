@@ -104,6 +104,26 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       wire('M330 624 V647')
       node(330,667,270,'返回单步结果')
       return [697,'每次调用均解除绑定。未完成的请求继续持有 KV。异常时退出绑定作用域后再释放请求。']
+    case 'video-kv':
+      node(459,30,240,'VideoKVCache Protocol','spec')
+      fork(459,50,[124,287,561,848],102)
+      node(124,122,144,'Metadata','input')
+      node(287,122,92,'Read','kv-read')
+      node(561,122,112,'Write','kv-write')
+      node(848,122,114,'Lifecycle','input')
+      fork(124,142,[40,164],194)
+      node(40,214,66,'spec')
+      node(164,214,164,'committed_tokens')
+      wire('M287 142 V194')
+      node(287,214,66,'read')
+      fork(561,142,[386,502,620,749],194)
+      node(386,214,114,'begin_chunk')
+      node(502,214,102,'write_layer')
+      node(620,214,118,'commit_chunk')
+      node(749,214,122,'discard_chunk')
+      wire('M848 142 V194')
+      node(848,214,70,'release')
+      return [246,'Probe 仅读取已提交的 History KV。Clean Forward 逐层写入，所有 Layer 完成后统一 Commit。',918]
     case 'spec-fields':
       group(5,6,228,273,'Transformer Config')
       group(245,6,230,273,'Video Geometry')
