@@ -3,6 +3,7 @@ description: LingBot-World 2.0 Causal Fast 的分块因果注意力、DMD 采样
 ---
 
 <script setup>
+import LingBotFlow from './components/LingBotFlow.vue'
 import ARDiffusionArchitecture from './components/ARDiffusionArchitecture.vue'
 import WorldSequence from './components/WorldSequence.vue'
 import WorldFigure from './components/WorldFigure.vue'
@@ -26,99 +27,68 @@ LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本�
 
 本文对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。以下参数限定于该版本的标准写回路径。
 
-### 模型数据流
+### 1.1 整体架构
 
-**块间自回归，块内扩散。** 主干每次生成一组连续的压缩视频帧，称为一个 Chunk。当前块通过多步去噪得到，下一块通过注意力读取已经生成的历史。
+**块间自回归，块内扩散。** 每个视频块（Chunk）包含 3 个压缩视频帧（Latent Frame）。沿主干向下读，先看本块如何去噪，再沿绿色回路看历史如何传给下一块。
 
-<WorldFigure kind="model" />
+<LingBotFlow kind="model" />
 
-| 输入 | 编码与使用方式 |
+| 路径 | 注入位置 |
 |---|---|
-| 文本 | UMT5 编码场景描述。固定文本的交叉注意力 KV 可跨块复用 |
-| 首帧 | Wan VAE 编码图像，条件编码器保留跨块时序状态 |
-| 相机 | 每帧位姿 `[4, 4]` 和内参 `[fx, fy, cx, cy]` 确定像素射线。六维 Plücker 特征按 Latent 网格重排后注入 DiT |
-| 视频历史 | 各层自注意力读取已提交的 K、V，当前块使用独立的临时计算空间 |
+| 首帧 | Wan VAE 输出 16 通道，连同 4 通道掩码和 16 通道带噪 Latent 拼成 36 通道输入 |
+| 相机 | 位姿与内参确定像素射线。原点 $o$ 和方向 $d$ 编码为六维 Plücker 特征 $(o \times d,d)$，用于每层的相机调制 |
+| 文本 | UMT5 提供 4096 维文本特征，供交叉注意力读取 |
+| 历史 | 每层自注意力读取之前已提交的视频 KV |
 
-### 相机动作怎样进入 DiT
+### 1.2 单层 Transformer Block
 
-以“先沿道路前进，再原地右转”为例。前进改变相机中心，原地右转改变相机朝向。每个像素对应一条从相机中心出发、穿过成像平面的射线。内参决定像素在相机坐标系中的方向，位姿把它变换到场景坐标系。
+以 480 × 832 视频为例，VAE 压缩后的空间尺寸为 60 × 104。按 `1 × 2 × 2` 切块后，每个 Chunk 有 $3\times30\times52=4680$ 个 Token，每个 Token 的隐藏维度为 $40\times128=5120$。
 
-设射线原点为 $o$，单位方向为 $d$，一种 Plücker 表示为 $(o \times d, d)$。每个像素因此得到六个数。模型将射线特征按视频压缩后的空间网格重排，使相机条件与对应的图像区域对齐。
+<LingBotFlow kind="block" />
 
-### 视频如何进入 Transformer
-
-Latent 是 VAE 使用的压缩视频表示，形状写作 `[B, C, T, H, W]`。沿时间轴取出一个块后，DiT 还要把它切成多个空间 Patch。因此 **Chunk 是生成单位，Patch Token 是注意力计算单位**。缓存容量要按 Token 数估算。
-
-以 480 × 832 为例，VAE 将空间尺寸压缩到 60 × 104。每块 3 个 Latent 帧，16 个噪声通道、4 个掩码通道和 16 个图像条件通道沿通道维拼接。
-
-```text
-[1, 36, 3, 60, 104]   当前块与图像条件
-          ↓  1 × 2 × 2 Patch 投影
-[1, 5120, 3, 30, 52]  时空特征网格
-          ↓  展平时间和空间维度
-[1, 4680, 5120]       每帧 1560 个 Token
-          ↓  40 层因果视频 Transformer
-[1, 16, 3, 60, 104]   还原为当前块的去噪预测
-```
-
-每层的自注意力读取可见视频历史，相机特征调制隐藏状态，交叉注意力读取文本，FFN 更新各位置的特征。相机和文本条件通过独立路径进入主干。
+时间步控制归一化后的缩放、偏移和残差门控。相机条件在自注意力残差之后注入，再由文本交叉注意力更新语义特征。图中结构依次执行 40 层。
 
 [相机编码源码](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/camera.py) · [Transformer 实现](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/transformer.py)
 
-### 分块因果注意力
+### 1.3 Self-Attention：当前块如何读取历史
 
-生成块 1 时，各层 Attention 的查询 $Q_1$ 来自当前块，键和值包含可见历史和当前块。省略位置编码和掩码，可写为
+生成块 1 时，查询来自当前块，键和值包含块 0 的历史与块 1 的临时特征。下图省略批次维，Q、K、V 按单头标注。
+
+<LingBotFlow kind="attention" />
 
 $$
 Y_1 = \operatorname{Attention}(Q_1, [K_0; K_1], [V_0; V_1]).
 $$
 
-分号表示沿序列维拼接。块内各位置共同去噪，块间保持因果顺序。已经完成的块 0 无需读取块 1，因此它的 KV 可以复用。
+拼接只增加可查询的历史长度。输出仍对应当前块的 4680 个位置。块内位置可以相互参考，块间按时间顺序限制可见范围。
 
 <WorldFigure kind="mask" />
 
+### 1.4 Cross-Attention 与相机调制
+
+| 操作 | 当前视频提供 | 条件分支提供 |
+|---|---|---|
+| 自注意力 | Q、当前 K/V | 历史视频 K/V |
+| 文本交叉注意力 | Q | 文本 K/V，Prompt 固定时可复用 |
+| 相机调制 | 隐藏状态 $X$ | 逐位置缩放与偏移，$X'=(1+\gamma)\odot X+\beta$ |
+
 ## 2. 一个请求的旅程
 
-请求携带首帧、Prompt、随机种子和目标帧数 33。下面用“静止、前进、右转”三段动作跟踪同一个请求。时序图采用 nano 拟议的块首锁定规则，块内到达的事件从下一块开始生效。
+### 2.1 AR-Diffusion 推理机制
 
-### 从提交到最后一帧
+请求指定首帧、Prompt、随机种子和 33 帧输出。外层循环推进视频块，内层循环更新当前 Latent。每个块内的四次预测读取同一份已提交历史。
 
-1. **初始化**。编码文本和首帧，建立请求独立的随机数生成器、相机位姿、历史 KV 和 VAE 状态。
-2. **块 0，帧 0–8**。没有已提交的视频历史。以初始位姿生成首块，提交一次 KV，解码并返回 9 帧。请求保持活跃。
-3. **块 1，帧 9–20**。应用前进动作，读取块 0 的 KV。第一次预测后收到右转指令，先保存事件，当前块仍按前进条件完成。
-4. **块 2，帧 21–32**。准备条件时合入右转，读取前两块历史。返回最后 12 帧并标记请求结束，释放该请求的资源。
+<LingBotFlow kind="ar" />
+
+### 2.2 从提交到最后一帧
+
+以 nano 拟议的块首锁定策略为例。块 1 去噪期间收到右转指令，块 2 才应用。前两块输出后保留请求，最后一块返回时释放状态。
 
 <WorldSequence />
 
-### 放大一块：四步去噪，五次前向
+### 2.3 四步去噪为什么需要五次前向？
 
-以下是执行语义的伪代码。外层每轮推进视频时间，内层只改变当前块的噪声水平。
-
-```python
-for chunk_idx in range(num_chunks):
-    condition = prepare_condition(chunk_idx, text, image, camera)
-    x = initial_noise_for(chunk_idx)
-    for t in schedule:
-        pred = dit.probe(x, t, condition, history_kv)
-        x = scheduler.transition(x, pred, t)
-
-    dit.commit_clean_kv(x, condition, history_kv)
-    yield vae.decode_chunk(x, decoder_state)
-```
-
-这里有两条独立的跨块依赖。DiT 读取历史来预测下一段内容，VAE 使用前一段的解码特征还原连续画面。已经展示给用户的 RGB 帧无需重新编码后再送回主干。
-
-当前块包含 **3 个 Latent 帧**。每次去噪都会改变当前 Latent，因此四次预测产生的临时 KV 不能作为四段历史追加。[DMD 块执行器](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py)在最后一次更新后，用干净 Latent 再做一次前向计算，提交一次历史 KV。
-
-DMD（Distribution Matching Distillation）蒸馏让该权重使用四步采样。第四次预测读取的是**最后一次更新之前**的输入。此时 Attention 算出的 KV 对应这个输入，而调度器随后才算出最终 Latent。两者在计算顺序上相差一次更新。
-
-| 阶段 | DiT 的输入 | 持久历史 |
-|---|---|---|
-| Probe 1–4 | 当前噪声水平下的 Latent | 读取之前的块，当前块的临时结果不追加 |
-| 最后一次调度器更新 | 无 DiT 调用，利用第四次预测得到干净 Latent | 不变 |
-| Clean KV Commit | 最终 Latent 与同一块条件 | 所有层写回后，逻辑时间推进 3 个 Latent 帧 |
-
-因此“4 步采样”和“5 次 DiT 前向”可以同时成立。估算首块延迟时，条件编码、第五次前向和 VAE 解码都要计入。
+第四次预测计算的 KV 对应更新前的 Latent。调度器完成最后一次更新后，[DMD 块执行器](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py)用干净 Latent 再执行一次前向，只提交一次历史 KV。流式 VAE 同时保留自己的时序特征，供下一块解码。
 
 ### 单步演示 {#demo}
 

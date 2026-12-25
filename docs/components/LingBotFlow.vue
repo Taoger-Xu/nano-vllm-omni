@@ -1,0 +1,174 @@
+<script setup>
+import { ref } from 'vue'
+
+const { kind } = defineProps({ kind: { type: String, required: true } })
+const dialog = ref(null)
+const nodes = [], edges = [], groups = [], labels = []
+const node = (x,y,w,text,tone='plain',h=40) => {
+  nodes.push({x:x-w/2,y:y-h/2,w,h,lines:text.split('|'),tone})
+}
+const wire = (d,tone='base') => edges.push({d,tone})
+const label = (x,y,text,tone='base') => labels.push({x,y,text,tone})
+const group = (x,y,w,h,text) => groups.push({x,y,w,h,text})
+const chain = (x,ys) => ys.slice(1).forEach((y,i)=>wire('M'+x+' '+(ys[i]+20)+' V'+(y-20)))
+let height, caption
+if (kind === 'model') {
+  height = 866
+  caption = '整体架构 · 蓝色为当前块，绿色为跨块状态，橙色回路表示同一块继续去噪。'
+  for (const [x,items] of [
+    [110,['Text Prompt','UMT5 Text Encoder','Text Condition']],
+    [330,['Initial Image','Wan VAE Encoder','Image Latent + Mask']],
+    [550,['Camera Actions','Camera Processor','Plücker Embedding','Camera Condition']]
+  ]) {
+    const ys = items.map((_,i)=>30+60*i)
+    items.forEach((s,i)=>node(x,ys[i],182,s,i===items.length-1?'input':'plain'))
+    chain(x,ys)
+  }
+  node(110,224,164,'当前块随机噪声','input')
+  node(330,224,192,'Channel Concat · 36')
+  wire('M192 224 H234'); wire('M330 170 V204')
+  group(207,265,246,333,'Causal Video DiT')
+  node(330,324,208,'3D Patch Embedding')
+  node(330,386,208,'Causal Self-Attention','main')
+  node(330,444,208,'Camera Modulation','main')
+  node(330,502,208,'Text Cross-Attention','main')
+  node(330,560,208,'FFN','main')
+  chain(330,[224,324,386,444,502,560,632,693,754])
+  wire('M19 150 H8 V502 H226','input')
+  wire('M550 230 V444 H434','input')
+  node(110,386,164,'历史 KV Cache','cache')
+  wire('M192 386 H226','cache')
+  wire('M434 560 H483 V356 H380 V366','loop')
+  label(539,543,'下一层','loop')
+  label(539,562,'共 40 层','loop')
+  node(330,632,208,'Output Projection')
+  node(330,693,208,'DMD Scheduler','main')
+  wire('M434 693 H649 V252 H374 V244','loop')
+  label(543,680,'继续去噪','loop')
+  node(330,754,208,'Clean Latent','main')
+  node(110,754,180,'Clean KV Writeback','cache')
+  wire('M226 754 H200','cache'); wire('M110 734 V406','cache')
+  label(162,622,'供下一块读取','cache')
+  node(508,812,236,'Streaming VAE Decoder','main')
+  node(164,812,166,'Video Chunk','cache')
+  wire('M330 774 V784 H508 V792'); wire('M390 812 H247')
+} else if (kind === 'block') {
+  height=843
+  caption='单层 Transformer · 右侧虚线保留残差输入。时间调制还为自注意力和 FFN 提供残差门控。'
+  const ys=[32,108,170,232,294,356,418,480,542,604,666,728,803]
+  const names=['Hidden States|B × 4680 × 5120','Norm + Time Modulation','Q / K / V Projection','QK Norm + 3D RoPE','Causal Self-Attention','门控残差  ⊕','Camera Condition Injection','Norm + Cross-Attention','残差  ⊕','Norm + Time Modulation','FFN|5120 → 13824 → 5120','门控残差  ⊕','下一层 / 输出投影']
+  names.forEach((s,i)=>node(359,ys[i],250,s,[4,7,10].includes(i)?'main':[5,8,11].includes(i)?'cache':'plain'))
+  chain(359,ys)
+  node(111,32,192,'Timestep Embedding','input')
+  node(111,108,192,'Time Modulation','input')
+  chain(111,[32,108]); wire('M207 108 H234','input')
+  wire('M111 128 V149 H9 V604 H234','input')
+  node(117,294,184,'History KV Cache','cache')
+  wire('M209 294 H234','cache')
+  node(117,356,184,'Camera Embedding','input')
+  node(117,418,184,'Camera Modulation','input')
+  chain(117,[356,418]); wire('M209 418 H234','input')
+  node(117,480,184,'Text Embeddings','input')
+  wire('M209 480 H234','input')
+  for(const [start,end] of [[32,356],[418,542],[542,728]]) {
+    wire(start===542 ? 'M359 562 V574 H606 V728 H484' : 'M484 '+start+' H561 V'+end+' H484','loop')
+  }
+  label(602,198,'残差 ①','loop')
+  label(602,482,'残差 ②','loop')
+  label(551,648,'残差 ③','loop')
+} else if (kind === 'attention') {
+  height=442
+  caption='第 1 块的自注意力 · 以第 0 块为历史。每个头的逻辑注意力矩阵有 4680 行、9360 列，实际计算无需物化整张矩阵。'
+  node(226,31,316,'当前块 X₁ · 4680 个 Token','main')
+  node(552,31,181,'已提交的块 0','cache')
+  for(const [x,t] of [[91,'Q₁'],[281,'K₁'],[461,'V₁']]) {
+    node(x,118,130,t+'|4680 × 128','main')
+    wire('M226 51 V73 H'+x+' V98')
+  }
+  wire('M552 51 V76 H646 V161 H327 V185','cache')
+  wire('M548 161 V185','cache')
+  label(593,149,'K₀、V₀','cache')
+  node(297,205,194,'[ K₀ ; K₁ ]|9360 × 128','cache')
+  node(505,205,194,'[ V₀ ; V₁ ]|9360 × 128','cache')
+  wire('M281 138 V185'); wire('M461 138 V185')
+  node(330,290,382,'Attention ( Q₁, [K₀ ; K₁], [V₀ ; V₁] )','main')
+  wire('M91 138 V290 H139'); wire('M297 225 V270'); wire('M505 225 V270')
+  node(330,352,268,'单头输出 · 4680 × 128')
+  node(330,414,344,'40 头拼接与投影 · 4680 × 5120','main')
+  chain(330,[290,352,414])
+} else {
+  height=412
+  caption='AR-Diffusion · 横向推进视频时间，纵向推进当前块的采样。绿色箭头传递历史 KV，解码器另行保留时序特征。'
+  for (const [i,action,frames] of [[0,'静止','0–8'],[1,'前进','9–20'],[2,'右转','21–32']]) {
+    const x=110+i*220
+    label(x,22,'块 '+i+' · '+action,'main')
+    node(x,62,178,'噪声 + 当前条件')
+    group(x-91,102,182,137,'块内 DMD × 4')
+    node(x-7,155,132,'DiT Probe','main')
+    node(x-7,211,132,'更新 Latent')
+    wire('M'+x+' 82 V135'); wire('M'+x+' 175 V191')
+    wire('M'+(x+59)+' 211 h18 V155 h-18','loop')
+    node(x,281,178,'Clean KV Commit','cache')
+    wire('M'+x+' 231 V261')
+    if (i<2) wire('M'+(x+89)+' 281 h20 V155 H'+(x+147),'cache')
+    node(x,337,178,'Streaming VAE')
+    node(x,392,178,'输出帧 '+frames,'main',34)
+    wire('M'+x+' 301 V317'); wire('M'+x+' 357 V375')
+  }
+}
+const colors = { base:'var(--vp-c-text-2)', main:'var(--vp-c-indigo-1)', cache:'var(--vp-c-green-1)', input:'var(--vp-c-text-1)', loop:'var(--vp-c-yellow-1)' }
+</script>
+
+<template>
+  <figure class="flow">
+    <button type="button" class="open" @click="dialog.showModal()" :aria-label="'放大查看：'+caption">
+      <svg :viewBox="'0 0 660 '+height" role="img" :aria-label="caption">
+        <defs>
+          <marker v-for="(color,key) in colors" :key="key" :id="kind+'-'+key" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+            <path d="M0 0 L6 3 L0 6Z" :fill="color" />
+          </marker>
+        </defs>
+        <g :id="'chart-'+kind">
+          <g v-for="g in groups" :key="g.x">
+            <rect :x="g.x" :y="g.y" :width="g.w" :height="g.h" rx="12" class="area" />
+            <text :x="g.x+g.w/2" :y="g.y+22" class="heading">{{ g.text }}</text>
+          </g>
+          <path v-for="(e,i) in edges" :key="i" :d="e.d" :stroke="colors[e.tone]" stroke-width="1.5" fill="none"
+                :stroke-dasharray="e.tone === 'loop' ? '5 3' : undefined" :marker-end="'url(#'+kind+'-'+e.tone+')'" />
+          <text v-for="l in labels" :key="l.text" :x="l.x" :y="l.y" :fill="colors[l.tone]">{{ l.text }}</text>
+          <g v-for="(n,i) in nodes" :key="i" :class="n.tone">
+            <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="7" />
+            <text v-for="(line,j) in n.lines" :key="j" :x="n.x+n.w/2" :y="n.y+n.h/2+5+(j-(n.lines.length-1)/2)*17">{{ line }}</text>
+          </g>
+        </g>
+      </svg>
+      <span>放大查看 ↗</span>
+    </button>
+    <figcaption>{{ caption }}</figcaption>
+    <dialog ref="dialog" aria-label="放大架构图" @click.self="dialog.close()">
+      <button class="close" @click="dialog.close()">关闭 ×</button>
+      <div class="scroll"><svg :viewBox="'0 0 660 '+height"><use :href="'#chart-'+kind" /></svg></div>
+    </dialog>
+  </figure>
+</template>
+
+<style scoped>
+.flow { margin: 20px 0 }
+.open, svg { display: block; width: 100% }
+.open { cursor: zoom-in; text-align: right }
+span, figcaption, .close { font-size: 13px; line-height: 1.6; color: var(--vp-c-text-2) }
+span { color: var(--vp-c-brand-1) }
+text { text-anchor: middle; font: 15px var(--vp-font-family-base) }
+text:not([fill]) { fill: var(--vp-c-text-1) }
+.heading { font-weight: 650; paint-order: stroke; stroke: var(--vp-c-bg-soft); stroke-width: 8px }
+rect { stroke: var(--vp-c-divider); fill: var(--vp-c-bg) }
+.area { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
+.main rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1) }
+.cache rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1) }
+.input rect { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
+dialog { margin: auto; border: 0; padding: 14px; background: var(--vp-c-bg); color: var(--vp-c-text-1); border-radius: 12px; width: min(96vw, 1040px) }
+dialog::backdrop { background: #0009 }
+.close { display: block; margin: 0 0 8px auto; padding: 4px 10px; color: var(--vp-c-brand-1) }
+.scroll { overflow: auto; max-height: 78vh }
+.scroll svg { min-width: 660px }
+</style>

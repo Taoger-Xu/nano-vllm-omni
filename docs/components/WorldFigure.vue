@@ -11,22 +11,7 @@ const frames = [0, 9, 21, 33]
 
 <template>
   <figure class="world">
-    <template v-if="kind === 'model'">
-      <div class="row">
-        <div>场景描述<br>↓<br>UMT5<br>↓<br>文本向量</div>
-        <div>首帧图像<br>↓<br>Wan VAE 编码<br>↓<br>图像条件</div>
-        <div>位姿与内参<br>↓<br>Plücker 编码<br>↓<br>视角条件</div>
-      </div>
-      <div class="down">↓　　　↓　　　↓</div>
-      <div class="main">当前块的噪声 → 因果视频 DiT ⇄ 去噪调度器<br>↑ 读取之前各块的历史 KV</div>
-      <div class="down">↓ 得到当前块的干净 Latent ↓</div>
-      <div class="row">
-        <div class="done">重新计算并保存 KV<br>供下一块读取</div>
-        <div>流式 VAE 解码<br>把画面交给用户</div>
-      </div>
-      <figcaption>条件编码、块内去噪与块末写回。</figcaption>
-    </template>
-    <template v-else-if="kind === 'mask'">
+    <template v-if="kind === 'mask'">
       <div class="matrix">
         <b>读谁 →</b><b>块 0</b><b>块 1</b><b>块 2</b>
         <template v-for="i in 3" :key="i">
