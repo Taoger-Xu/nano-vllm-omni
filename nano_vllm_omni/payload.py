@@ -29,6 +29,7 @@ class PayloadMetaKeys:
     IMAGE: Final[str] = "image"
     FPS: Final[str] = "fps"
     SAMPLING_PARAMS: Final[str] = "sampling_params"
+    NUM_CHUNKS: Final[str] = "num_chunks"
     NUM_INFERENCE_STEPS: Final[str] = "num_inference_steps"
     STREAMING_TRAILING_INPUT: Final[str] = "streaming_trailing_input"
     TRAILING_TEXT_HIDDEN: Final[str] = "trailing_text_hidden"

@@ -77,7 +77,7 @@ class Orchestrator:
             for dst_id in dst_ids:
                 self.processors.setdefault((src_id, dst_id), PassthroughProcessor(dst_id))
 
-        # 记录 (req_id, stage_id) 是否已经完成首次 add_request，用于区分首次提交与后续流式追加
+        # 仅跟踪 Connector 投递的下游 Request，入口 Stage 由 submit 直接准入。
         self._active_req_stages: set[tuple[str, int]] = set()
         self._aborted_reqs: set[str] = set()
         self.stage_traces: dict[int, StageTrace] = {
@@ -116,7 +116,6 @@ class Orchestrator:
                 metadata=dict(payload.metadata),
             )
             self.stages[entry_id].add_request(entry_payload)
-            self._active_req_stages.add((payload.req_id, entry_id))
         return payload.req_id
 
     def _deliver_incoming(self, stage_id: int) -> None:
