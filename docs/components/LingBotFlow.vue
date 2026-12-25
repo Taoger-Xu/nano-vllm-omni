@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { drawDesign } from './lingbotDesign.js'
 
 const { kind } = defineProps({ kind: { type: String, required: true } })
 const dialog = ref(null)
@@ -34,43 +35,51 @@ if (kind === 'chunks') {
   }
   for (const [i,t] of ['噪声','①','②','③','④'].entries()) label(17,98+i*53,t)
 } else if (kind === 'runtime') {
-  height=869
+  height=1057
   caption='nano 拟议执行架构。实线表示调用或资源管理，橙色虚线表示接口实现与可选后端，绿色虚线表示当前请求的 KV 绑定。'
   node(188,27,206,'User Request')
   node(188,85,206,'LingBotWorldEngine')
   node(188,143,206,'Orchestrator')
   chain(188,[27,85,143])
-  group(10,185,617,310,'通用推理执行层')
+  group(10,185,617,498,'通用推理执行层')
   node(188,244,238,'CausalDiffusionStage','main')
   node(470,244,268,'CausalDiffusionRequestState')
   wire('M188 163 V224'); wire('M307 244 H336')
-  node(188,310,238,'ARDiffusionModelRunner','main')
-  node(470,310,268,'ARDiffusionKVCacheSpec')
-  node(470,372,268,'ARDiffusionKVState','cache')
-  wire('M188 264 V290'); wire('M307 310 H336')
-  wire('M188 330 V372 H336','cache')
-  node(284,456,212,'DenseVideoKVCache','cache')
-  node(508,456,204,'PagedVideoKVCache')
-  wire('M470 392 V413 H284 V436','cache')
-  wire('M470 413 H508 V436','loop')
-  wire('M69 310 H38 V516 H186 V537')
-  node(186,557,278,'ARDiffusionPipelineProtocol','main')
-  group(10,595,617,262,'LingBot-World 模型适配层')
-  node(186,652,228,'LingBotWorldPipeline','main')
-  wire('M186 577 V632','loop')
-  node(470,652,260,'LingBotDMDBlockRunner','main')
-  wire('M300 652 H340')
-  node(470,724,260,'Causal Video Transformer','cache')
-  node(470,800,260,'DMD Scheduler')
-  wire('M470 672 V704'); wire('M380 672 V688 H320 V800 H340')
-  wire('M604 372 H645 V724 H600','binding')
-  label(538,560,'运行时绑定 KV →','cache')
+  node(188,306,238,'ARDiffusionEngine','main')
+  node(188,368,238,'Executor Protocol','input')
+  node(188,432,238,'LocalExecutor')
+  node(470,432,268,'DistributedExecutor')
+  chain(188,[244,306,368,432,498])
+  wire('M307 368 H470 V412','loop')
+  wire('M470 452 V464 H286 V478','loop')
+  label(467,344,'后续多卡路径','loop')
+  node(188,498,238,'ARDiffusionModelRunner','main')
+  node(470,498,268,'ARDiffusionKVCacheSpec')
+  node(470,560,268,'ARDiffusionKVState','cache')
+  wire('M307 498 H336')
+  wire('M188 518 V560 H336','cache')
+  node(284,644,212,'DenseVideoKVCache','cache')
+  node(508,644,204,'PagedVideoKVCache')
+  wire('M470 580 V601 H284 V624','cache')
+  wire('M470 601 H508 V624','loop')
+  wire('M69 498 H38 V704 H186 V725')
+  node(186,745,278,'ARDiffusionPipelineProtocol','main')
+  group(10,783,617,262,'LingBot-World 模型适配层')
+  node(186,840,228,'LingBotWorldPipeline','main')
+  wire('M186 765 V820','loop')
+  node(470,840,260,'LingBotDMDBlockRunner','main')
+  wire('M300 840 H340')
+  node(470,912,260,'Causal Video Transformer','cache')
+  node(470,988,260,'DMD Scheduler')
+  wire('M470 860 V892'); wire('M380 860 V876 H320 V988 H340')
+  wire('M604 560 H645 V912 H600','binding')
+  label(538,748,'运行时绑定 KV →','cache')
   for(const [i,name] of ['Camera Processor','UMT5 Text Encoder','WanStreamingDecoder'].entries()) {
-    node(186,706+i*54,228,name)
-    wire('M72 652 H40 V'+(706+i*54)+' H72')
+    node(186,894+i*54,228,name)
+    wire('M72 840 H40 V'+(894+i*54)+' H72')
   }
-  node(470,839,168,'Video Chunk','main',28)
-  wire('M300 814 H310 V839 H386')
+  node(470,1027,168,'Video Chunk','main',28)
+  wire('M300 1002 H310 V1027 H386')
 } else if (kind === 'model') {
   height = 866
   caption = '整体架构 · 蓝色为当前 Chunk，绿色为跨 Chunk 状态，橙色回路表示同一 Chunk 继续去噪。'
@@ -155,6 +164,10 @@ if (kind === 'chunks') {
   node(330,352,268,'单头输出 · 4680 × 128')
   node(330,414,344,'40 头拼接与投影 · 4680 × 5120','main')
   chain(330,[290,352,414])
+ } else if (kind !== 'ar') {
+  const design = drawDesign(kind, { node, wire, label, group, chain })
+  height = design[0]
+  caption = design[1]
 } else {
   height=412
   caption='AR-Diffusion · 横向推进视频时间，纵向推进当前 Chunk 的采样。绿色箭头传递历史 KV，解码器另行保留时序特征。'
@@ -194,7 +207,7 @@ const colors = { binding:'var(--vp-c-green-1)', base:'var(--vp-c-text-2)', main:
           </g>
           <path v-for="(e,i) in edges" :key="i" :d="e.d" :stroke="colors[e.tone]" stroke-width="1.5" fill="none"
                 :stroke-dasharray="['loop','binding'].includes(e.tone) ? '5 3' : undefined" :marker-end="'url(#'+kind+'-'+e.tone+')'" />
-          <text v-for="l in labels" :key="l.text" :x="l.x" :y="l.y" :fill="colors[l.tone]">{{ l.text }}</text>
+          <text v-for="l in labels" :key="l.text+l.x" :x="l.x" :y="l.y" :fill="colors[l.tone]">{{ l.text }}</text>
           <g v-for="(n,i) in nodes" :key="i" :class="n.tone">
             <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="7" />
             <text v-for="(line,j) in n.lines" :key="j" :x="n.x+n.w/2" :y="n.y+n.h/2+5+(j-(n.lines.length-1)/2)*17">{{ line }}</text>

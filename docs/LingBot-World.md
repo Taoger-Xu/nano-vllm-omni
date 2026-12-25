@@ -164,7 +164,7 @@ $$
 <LingBotFlow kind="runtime" />
 
 - **调度** · `LingBotWorldEngine` 装配模型并提交请求。Orchestrator 推进 Stage，Stage 维护 Chunk 编号和去噪进度。
-- **执行** · `ARDiffusionModelRunner` 根据 `ARDiffusionKVCacheSpec` 分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
+- **执行** · `ARDiffusionEngine` 通过 [Executor 契约](./LingBot-World-integration#executor) 调用后端。单卡首版可由 Runner 直接承担 LocalExecutor 的职责。`ARDiffusionModelRunner` 根据 `ARDiffusionKVCacheSpec` 分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
 - **计算** · `LingBotDMDBlockRunner` 调用 Transformer 与 Scheduler，完成采样和 Clean KV Commit。`WanStreamingDecoder` 保留时序状态并输出 Video Chunk。
 
 ### 4.2 Pipeline 的复用边界
@@ -263,7 +263,7 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 
 | vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
 |---|---|
-| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 省去内部 Engine，保留独立 Runner 管理执行和 KV |
+| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 保留轻量 Engine 选择后端，Runner 管理执行和 KV |
 | `SupportsARDiffusionPipeline` 与分步执行接口 | 提取执行方法到拟议 Protocol，缓存规格和绑定另行处理 |
 | `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
 | `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
@@ -282,11 +282,11 @@ if state.step_in_chunk == 0:
     apply_pending_updates(state)
 
 # Runner 绑定当前请求的 KV，并通过 Pipeline 完成一次预测与更新
-video = runner.execute_step(state)
-if video is None:
+result = engine.execute_step(make_command(state))
+if not result.chunk_finished:
     return []
 
-return emit_and_advance(state, video)
+return emit_and_advance(state, result.video)
 ```
 
 `emit_and_advance` 先用当前 Chunk 编号构造输出。还有下一个 Chunk 时，保留请求和 KV，递增 Chunk 编号并将去噪计数归零。最后一个 Chunk、异常和取消路径都必须释放资源。

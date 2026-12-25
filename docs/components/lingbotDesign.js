@@ -1,0 +1,160 @@
+// 接入设计图使用统一的 660 单位画布，坐标指向节点中心。
+export function drawDesign(kind, { node, wire, label, group, chain }) {
+  const column = (x, y, w, items, gap = 62) => {
+    items.forEach((text, i) => node(x, y + i * gap, w, text, i === 0 ? 'main' : 'plain'))
+    chain(x, items.map((_, i) => y + i * gap))
+  }
+  const fork = (x, y, targets, end, tone = 'base') => {
+    targets.forEach(t => wire('M'+x+' '+y+' V'+(y+end)/2+' H'+t+' V'+end, tone))
+  }
+  const trio = [112, 330, 548]
+  const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
+  switch (kind) {
+    case 'entry':
+      node(330,28,256,'LingBotWorldEngine','main')
+      fork(330,48,[163,497],92)
+      column(163,112,268,['初始化 · from_pretrained','读取配置与权重位置','装配 Pipeline 与执行后端','创建 Stage 和 Orchestrator'])
+      column(497,112,268,['运行 · User API','generate / stream / submit','update_camera / step / abort','OmniOutput → 用户结果'])
+      return [328,'模型入口统一配置和用户 API。多进程部署时，各 Worker 在本地加载权重。']
+    case 'topology':
+      node(330,28,224,'Orchestrator','main')
+      fork(330,48,trio,88)
+      row(108,['Qwen2.5-Omni','LingBot-Video','LingBot-World'],'input')
+      column(112,177,204,['ARStage · Thinker','ARStage · Talker','GenStage · Token2Wav'])
+      node(330,177,202,'DiffusionStage','main')
+      node(548,177,202,'CausalDiffusionStage','main')
+      trio.forEach(x=>wire('M'+x+' 128 V157'))
+      return [332,'三个独立的拓扑示例。Orchestrator 通过同一组 Stage 接口驱动不同模型。']
+    case 'lifecycle':
+      column(300,30,222,['Waiting · add_request','Preparing · 条件准备','Denoising · 预测与更新','Committing · Clean KV','Decoding · VAE','Emitting · 返回 Chunk','Finished','Released'])
+      wire('M411 154 H538 V123 H354 V134','loop')
+      label(542,111,'继续去噪','loop')
+      wire('M189 340 H64 V92 H189','loop')
+      label(121,234,'下一 Chunk','loop')
+      node(538,340,188,'Aborted / Failed','input')
+      wire('M411 92 H644 V340 H632','loop')
+      wire('M411 154 H644 V340 H632','loop')
+      wire('M411 216 H644 V340 H632','loop')
+      wire('M411 278 H644 V340 H632','loop')
+      wire('M538 360 V464 H411')
+      label(525,263,'取消或异常','loop')
+      return [498,'正常结束、取消和异常都进入同一清理路径。图中为逻辑状态，单次 step 可经过多个状态。']
+    case 'states':
+      node(330,30,230,'Request · req_id','main')
+      fork(330,50,trio,88)
+      row(108,['Stage','ModelRunner','Pipeline'],'main')
+      row(174,['RequestState','KVState','LingBotWorldState'],'cache')
+      trio.forEach(x=>wire('M'+x+' 128 V154'))
+      row(242,['chunk_idx|step_in_chunk','History KV|Scratch KV','Latent · RNG|Camera Pose'])
+      row(297,['pending_updates|finished','Cross-Attention KV|committed_frames','Image Condition|VAE Temporal Cache'])
+      trio.forEach(x=>wire('M'+x+' 194 V222'))
+      return [330,'同一个 req_id 关联三类状态。Stage 保存调度进度，设备张量留在 Runner 所在进程。']
+    case 'backend':
+      column(330,28,246,['CausalDiffusionStage','ARDiffusionEngine','Executor Protocol'])
+      node(90,90,158,'ParallelConfig','input')
+      wire('M169 90 H207')
+      fork(330,172,[165],218)
+      fork(330,172,[495],218,'loop')
+      column(165,238,260,['LocalExecutor · 单进程','ARDiffusionModelRunner'])
+      column(495,238,260,['DistributedExecutor · 多进程','Worker × N'])
+      return [336,'实线为单卡路径，虚线为未来的分布式路径。单卡 Runner 可直接实现 Executor Protocol。']
+    case 'ranks':
+      node(330,26,248,'DistributedExecutor','main')
+      fork(330,46,[150,510],90)
+      for (const [i,x] of [150,510].entries()) {
+        column(x,110,228,['Worker · Rank '+i,'ModelRunner '+i,'Pipeline '+i,'Rank-local KV '+i])
+      }
+      wire('M264 223 H396','cache')
+      wire('M396 245 H264','cache')
+      label(330,211,'NCCL','cache')
+      return [330,'双卡示意。Executor 分发命令和汇总结果，模型在对应算子中执行集合通信。']
+    case 'runner':
+      node(330,26,244,'execute_step(command)','main')
+      node(330,86,244,'按 req_id 查找 Session')
+      wire('M330 46 V66')
+      fork(330,106,[166,494],136)
+      node(166,156,222,'ARDiffusionKVState','cache')
+      node(494,156,222,'LingBotWorldState','cache')
+      for (const x of [166,494]) wire('M'+x+' 176 V195 H330 V214')
+      column(330,234,300,['Bind · 绑定 KV 视图','按需准备条件','denoise_step','step_scheduler','Chunk 完成？'])
+      wire('M480 482 H545 V533')
+      label(566,512,'是')
+      node(545,553,184,'post_decode','cache')
+      wire('M545 573 V604 H465')
+      wire('M330 502 V584')
+      label(303,549,'否')
+      node(330,604,270,'Unbind · 解除绑定','main')
+      wire('M330 624 V647')
+      node(330,667,270,'StepResult → Executor')
+      return [697,'每次调用均解除绑定。未完成的请求继续持有 KV。异常时退出绑定作用域后再释放请求。']
+    case 'spec':
+      row(32,['Model Config','Pipeline','KVCacheSpec'],'main')
+      wire('M213 32 H229'); wire('M431 32 H447')
+      node(548,102,202,'ModelRunner','cache')
+      wire('M548 52 V82')
+      node(330,102,202,'Dense Allocation')
+      node(330,165,202,'Paged Allocation')
+      wire('M447 102 H431'); wire('M548 122 V165 H431','loop')
+      return [198,'Pipeline 声明本地几何参数，Runner 选定存储后端并分配容量。']
+    case 'sessions':
+      node(330,30,268,'ARDiffusionModelRunner','main')
+      node(330,90,268,'共享只读 KVCacheSpec')
+      wire('M330 50 V70')
+      fork(330,110,[165,495],150)
+      for (const [i,x] of [165,495].entries()) {
+        node(x,170,264,'KVState · Request '+(i?'B':'A'),'cache')
+        wire('M'+x+' 190 V215')
+        node(x,240,264,'History KV · Scratch KV|Cross-Attention KV','plain',50)
+        node(x,299,264,'committed_frames = '+(i?3:6),'input')
+      }
+      return [332,'两个 Session 的隔离示意。共享规格与模型权重，每个请求独立维护已提交位置和缓存引用。']
+    case 'pages':
+      row(32,['Chunk 0','Chunk 1','Chunk 2'],'main')
+      row(106,['Block Table · [2, 5]','Block Table · [0, 3]','Block Table · [1, 4]'],'cache')
+      trio.forEach(x=>wire('M'+x+' 52 V86'))
+      group(6,242,648,92,'Physical KV Pool')
+      const pages=[2,5,0,3,1,4]
+      pages.forEach((pg,i)=>{
+        const src=trio[Math.floor(i/2)]+(i%2?28:-28)
+        const x=60+pg*108
+        wire('M'+src+' 126 V'+(142+i*16)+' H'+x+' V280',i<2?'main':i<4?'cache':'base')
+        node(x,300,94,'Page '+pg,i<2?'main':i<4?'cache':'plain')
+      })
+      return [346,'示例每个 Chunk 占两页。页号由分配器决定，逻辑顺序由 Block Table 保留。']
+    case 'protocols':
+      column(330,30,270,['ARDiffusionEngine','Executor Protocol','ARDiffusionModelRunner','Pipeline Protocol'])
+      node(91,92,158,'Local','input')
+      node(569,92,158,'Distributed','input')
+      wire('M195 92 H170','loop');wire('M465 92 H490','loop')
+      fork(330,236,trio,283,'loop')
+      row(303,['LingBotWorldPipeline','ViduS3Pipeline','DreamZeroPipeline'],'cache')
+      return [336,'上层契约隔离设备与进程，下层契约隔离模型算法。Vidu S3 和 DreamZero 是待验证的复用候选。']
+    case 'pipeline':
+      node(330,28,250,'LingBotWorldPipeline','main')
+      fork(330,48,trio,86)
+      row(106,['UMT5 Text Encoder','Camera Processor','Wan VAE Encoder'])
+      row(168,['Text Condition','Camera Condition','Image Latent + Mask'],'input')
+      trio.forEach(x=>wire('M'+x+' 126 V148'))
+      trio.forEach(x=>wire('M'+x+' 188 V212 H330 V238'))
+      column(330,258,282,['LingBotDMDBlockRunner','Clean Latent','WanStreamingDecoder','Video Chunk'])
+      return [478,'条件汇入 DMD 采样。Clean Latent 用于写回历史，也作为有状态解码器的输入。']
+    case 'dmd':
+      column(259,30,320,['Chunk Noise','probe_step','Causal Video Transformer','Prediction','apply_transition','DMD Scheduler','Updated Latent','commit_block_kv','Clean Transformer Forward','Commit History KV'])
+      wire('M419 402 H580 V92 H419','loop')
+      label(504,238,'继续采样','loop')
+      label(504,259,'共 4 次预测','loop')
+      label(367,440,'最后一次更新','cache')
+      return [620,'LingBotDMDBlockRunner 的三个操作。只有最后一条路径推进已提交的历史位置。']
+    case 'vae':
+      for (const [i,y] of [32,146,260].entries()) {
+        row(y,['Chunk '+i+' Latent','WanStreamingDecoder',i?'12 帧':'9 帧'])
+        wire('M213 '+y+' H229'); wire('M431 '+y+' H447')
+        if (i<2) {
+          node(330,y+57,188,'Temporal Cache '+i,'cache',30)
+          wire('M330 '+(y+20)+' v22','cache')
+          wire('M330 '+(y+72)+' v22','cache')
+        }
+      }
+      return [294,'每次解码都传递时间卷积状态。新请求重新初始化，避免沿用上一请求的特征。']
+  }
+}
