@@ -23,16 +23,16 @@ const nodes = computed(() => {
   box(center - 103, 94, 206, 'CausalDiffusionStage', 'stage')
   if (small) {
     box(64, 154, 276, 'CausalDiffusionRequestState')
-    box(64, 208, 276, 'VideoKVCache')
+    box(64, 208, 276, 'ARDiffusionModelRunner')
     edge('M110 132 V142 H42 V173 H64')
     edge('M42 173 V227 H64')
-    edge('M77 113 H20 V274 H180 V298')
+    edge('M180 246 V298')
   } else {
     box(18, 164, 248, 'CausalDiffusionRequestState')
-    box(421, 164, 241, 'VideoKVCache')
+    box(421, 164, 241, 'ARDiffusionModelRunner')
     edge('M237 113 H142 V164')
     edge('M443 113 H541 V164')
-    edge('M340 132 V242')
+    edge('M541 202 V226 H340 V242')
   }
   const y = small ? 298 : 242
   box(center - 132, y, 264, 'ARDiffusionPipelineProtocol', 'protocol')
@@ -61,7 +61,7 @@ const nodes = computed(() => {
 <template>
   <figure ref="root" class="architecture">
     <svg :viewBox="'0 0 ' + nodes.w + ' ' + nodes.height" role="img"
-         aria-label="Orchestrator 调度 CausalDiffusionStage，Stage 维护请求进度和视频缓存，按 ARDiffusionPipelineProtocol 调用模型。LingBotWorldPipeline 使用 Transformer、相机处理器与流式 VAE。">
+         aria-label="Orchestrator 调度 CausalDiffusionStage，Stage 维护请求进度，Runner 绑定缓存并按 ARDiffusionPipelineProtocol 调用模型。LingBotWorldPipeline 使用 Transformer、相机处理器与流式 VAE。">
       <defs>
         <marker id="ar-tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
           <path d="M0 0 L6 3 L0 6Z" fill="var(--vp-c-text-2)" />

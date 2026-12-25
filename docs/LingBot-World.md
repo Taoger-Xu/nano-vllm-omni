@@ -27,9 +27,13 @@ LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本�
 
 本文对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。以下参数限定于该版本的标准写回路径。
 
-### 1.1 整体架构
+### 1.1 整体架构 {#chunk-loops}
 
-**Chunk 间自回归，Chunk 内扩散。** 每个 Chunk 包含 3 个 Latent Frame。沿主干向下读，先看当前 Chunk 如何去噪，再沿绿色回路看历史如何传给下一个 Chunk。
+**Chunk 间自回归，Chunk 内扩散。** 每个 Chunk 包含 3 个 Latent Frame。F0–F8 表示 Latent Frame 的时间索引。四次去噪保持索引不变，提交历史后才推进到下一个 Chunk。
+
+<LingBotFlow kind="chunks" />
+
+**模型数据流** · 橙色回路更新当前 Latent，绿色回路将历史 KV 传给下一个 Chunk。
 
 <LingBotFlow kind="model" />
 
@@ -155,13 +159,19 @@ $$
 
 ## 4. 工程与抽象 {#architecture}
 
-把上面的执行边界映射到 nano，可以将职责拆成三部分：Stage 决定何时推进，模型 Pipeline 实现具体计算，缓存接口控制历史的可见性。下图展示的是 **nano 接入设计**，上游的实际组件见第五节。
+### 4.1 从 User Request 到 Video Chunk {#nano-runtime}
+
+<LingBotFlow kind="runtime" />
+
+- **调度** · `LingBotWorldEngine` 装配模型并提交请求。Orchestrator 推进 Stage，Stage 维护 Chunk 编号和去噪进度。
+- **执行** · `ARDiffusionModelRunner` 根据 `ARDiffusionKVCacheSpec` 分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
+- **计算** · `LingBotDMDBlockRunner` 调用 Transformer 与 Scheduler，完成采样和 Clean KV Commit。`WanStreamingDecoder` 保留时序状态并输出 Video Chunk。
+
+### 4.2 Pipeline 的复用边界
 
 <ARDiffusionArchitecture />
 
-**读图时先沿中间一条路径走。** Orchestrator 调用 Stage 的 `step()`，Stage 通过约定的方法调用已注入的 `LingBotWorldPipeline`。Pipeline 再组织相机处理、DiT 和流式 VAE。两侧的请求状态和 KV 由 Stage 持有，跨多次调度复用。
-
-图中蓝色的 `ARDiffusionPipelineProtocol` 是 Python 类型契约。运行时，Stage 直接调用具体 Pipeline，没有额外一次网络计算或消息转发。虚线只描述接口与实现的关系，Vidu S3 与 DreamZero 是后续验证接口通用性的候选。
+图中蓝色的 `ARDiffusionPipelineProtocol` 是 Python 类型契约。运行时，Runner 直接调用具体 Pipeline，没有额外一次网络计算或消息转发。虚线只描述接口与实现的关系，Vidu S3 与 DreamZero 是后续验证接口通用性的候选。
 
 | 抽象 | 解决的问题 | 以 Chunk 1 为例 |
 |---|---|---|
@@ -171,11 +181,11 @@ $$
 | `VideoKVCache` | 哪些历史能被后续计算读取 | 四次预测都读取 Chunk 0 的 KV |
 | `LingBotWorldPipeline` | 模型怎样计算 | 把位姿转为射线特征，执行 DMD 采样并解码 |
 
-### 为什么单个 forward 不够？
+### 4.3 为什么单个 forward 不够？
 
 仓库现有的 [DiffusionTransformerProtocol](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/stages/diffusion_stage.py) 约定一次主干前向。普通扩散请求完成整轮去噪后就能结束。视频世界模型每轮完成后还要提交历史、输出部分结果，并继续处理下一个 Chunk。
 
-如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Stage 只依赖下面六个操作。
+如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Runner 通过以下六个方法推进模型。
 
 | nano 拟议方法 | 调用边界 | LingBot-World 的实现职责 |
 |---|---|---|
@@ -184,9 +194,9 @@ $$
 | `denoise_step` | 每次预测 | 调用 DiT，读取已提交历史 |
 | `step_scheduler` | 每次预测后 | 更新 Latent，递增 Chunk 内进度 |
 | `post_decode` | 当前 Chunk 去噪完成 | 提交干净 KV，推进流式 VAE 并返回视频 |
-| `close_session` | 结束、取消或异常 | 清理模型侧状态，Stage 回收缓存资源 |
+| `close_session` | 结束、取消或异常 | 清理模型侧状态，Runner 回收缓存资源 |
 
-以 Chunk 1 的第二次预测为例，Stage 从请求状态读到 `chunk_idx=1`、`step_in_chunk=1`，调用 `pipeline.denoise_step(state)`。具体 Pipeline 取出相机条件、当前 Latent 和已提交 KV，完成一次 DiT 前向。随后 `step_scheduler` 把 Chunk 内进度推进到 2。此时没有视频输出，也不增加持久历史长度。
+以 Chunk 1 的第二次预测为例，Stage 从请求状态读到 `chunk_idx=1`、`step_in_chunk=1`，将请求交给 Runner。Runner 绑定 KV 后调用 `pipeline.denoise_step(state)`。具体 Pipeline 取出相机条件、当前 Latent 和已提交 KV，完成一次 DiT 前向。随后 `step_scheduler` 把 Chunk 内进度推进到 2。此时没有视频输出，也不增加持久历史长度。
 
 ## 5. vLLM-Omni 的特性
 
@@ -253,7 +263,7 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 
 | vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
 |---|---|
-| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 首版由一个 Stage 承担执行和请求资源管理 |
+| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 省去内部 Engine，保留独立 Runner 管理执行和 KV |
 | `SupportsARDiffusionPipeline` 与分步执行接口 | 提取执行方法到拟议 Protocol，缓存规格和绑定另行处理 |
 | `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
 | `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
@@ -270,17 +280,12 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 # nano 调度伪代码，省略初始化、取消和异常清理
 if state.step_in_chunk == 0:
     apply_pending_updates(state)
-    if state.chunk_idx == 0:
-        pipeline.prepare_encode(state)
-    else:
-        pipeline.prepare_next_chunk(state)
 
-pred = pipeline.denoise_step(state)
-pipeline.step_scheduler(state, pred)
-if state.step_in_chunk < len(state.timesteps):
+# Runner 绑定当前请求的 KV，并通过 Pipeline 完成一次预测与更新
+video = runner.execute_step(state)
+if video is None:
     return []
 
-video = pipeline.post_decode(state)
 return emit_and_advance(state, video)
 ```
 

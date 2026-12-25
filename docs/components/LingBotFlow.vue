@@ -12,7 +12,66 @@ const label = (x,y,text,tone='base') => labels.push({x,y,text,tone})
 const group = (x,y,w,h,text) => groups.push({x,y,w,h,text})
 const chain = (x,ys) => ys.slice(1).forEach((y,i)=>wire('M'+x+' '+(ys[i]+20)+' V'+(y-20)))
 let height, caption
-if (kind === 'model') {
+if (kind === 'chunks') {
+  height = 424
+  caption = '横向看 AR，纵向看 Diffusion。每列的 3 个 Latent Frame 同步更新，只有最终的 Clean KV 会传给后续 Chunk。'
+  label(330,19,'视频时间 →  每次推进 3 个 Latent Frame','main')
+  for (let i=0; i<3; i++) {
+    const x=128+213*i
+    group(x-93,36,186,326,'Chunk '+i)
+    for (let j=0; j<5; j++) {
+      const y=93+j*53
+      for (let k=0;k<3;k++) {
+        node(x+(k-1)*54,y,48,'F'+(i*3+k),j===4?'cache':'main',32)
+      }
+      if (j<4) for (const dx of [-54,0,54]) wire('M'+(x+dx)+' '+(y+16)+' v21')
+    }
+    node(x,341,156,'Clean KV Commit','cache',30)
+    wire('M'+x+' 321 V326','cache')
+    node(x,401,177,i===0?'9 帧':'12 帧','plain',34)
+    wire('M'+x+' 356 V384')
+    if (i<2) wire('M'+(x+78)+' 341 H'+(x+106)+' V56 H'+(x+120),'cache')
+  }
+  for (const [i,t] of ['噪声','①','②','③','④'].entries()) label(17,98+i*53,t)
+} else if (kind === 'runtime') {
+  height=869
+  caption='nano 拟议执行架构。实线表示调用或资源管理，橙色虚线表示接口实现与可选后端，绿色虚线表示当前请求的 KV 绑定。'
+  node(188,27,206,'User Request')
+  node(188,85,206,'LingBotWorldEngine')
+  node(188,143,206,'Orchestrator')
+  chain(188,[27,85,143])
+  group(10,185,617,310,'通用推理执行层')
+  node(188,244,238,'CausalDiffusionStage','main')
+  node(470,244,268,'CausalDiffusionRequestState')
+  wire('M188 163 V224'); wire('M307 244 H336')
+  node(188,310,238,'ARDiffusionModelRunner','main')
+  node(470,310,268,'ARDiffusionKVCacheSpec')
+  node(470,372,268,'ARDiffusionKVState','cache')
+  wire('M188 264 V290'); wire('M307 310 H336')
+  wire('M188 330 V372 H336','cache')
+  node(284,456,212,'DenseVideoKVCache','cache')
+  node(508,456,204,'PagedVideoKVCache')
+  wire('M470 392 V413 H284 V436','cache')
+  wire('M470 413 H508 V436','loop')
+  wire('M69 310 H38 V516 H186 V537')
+  node(186,557,278,'ARDiffusionPipelineProtocol','main')
+  group(10,595,617,262,'LingBot-World 模型适配层')
+  node(186,652,228,'LingBotWorldPipeline','main')
+  wire('M186 577 V632','loop')
+  node(470,652,260,'LingBotDMDBlockRunner','main')
+  wire('M300 652 H340')
+  node(470,724,260,'Causal Video Transformer','cache')
+  node(470,800,260,'DMD Scheduler')
+  wire('M470 672 V704'); wire('M380 672 V688 H320 V800 H340')
+  wire('M604 372 H645 V724 H600','binding')
+  label(538,560,'运行时绑定 KV →','cache')
+  for(const [i,name] of ['Camera Processor','UMT5 Text Encoder','WanStreamingDecoder'].entries()) {
+    node(186,706+i*54,228,name)
+    wire('M72 652 H40 V'+(706+i*54)+' H72')
+  }
+  node(470,839,168,'Video Chunk','main',28)
+  wire('M300 814 H310 V839 H386')
+} else if (kind === 'model') {
   height = 866
   caption = '整体架构 · 蓝色为当前 Chunk，绿色为跨 Chunk 状态，橙色回路表示同一 Chunk 继续去噪。'
   for (const [x,items] of [
@@ -116,7 +175,7 @@ if (kind === 'model') {
     wire('M'+x+' 301 V317'); wire('M'+x+' 357 V375')
   }
 }
-const colors = { base:'var(--vp-c-text-2)', main:'var(--vp-c-indigo-1)', cache:'var(--vp-c-green-1)', input:'var(--vp-c-text-1)', loop:'var(--vp-c-yellow-1)' }
+const colors = { binding:'var(--vp-c-green-1)', base:'var(--vp-c-text-2)', main:'var(--vp-c-indigo-1)', cache:'var(--vp-c-green-1)', input:'var(--vp-c-text-1)', loop:'var(--vp-c-yellow-1)' }
 </script>
 
 <template>
@@ -129,12 +188,12 @@ const colors = { base:'var(--vp-c-text-2)', main:'var(--vp-c-indigo-1)', cache:'
           </marker>
         </defs>
         <g :id="'chart-'+kind">
-          <g v-for="g in groups" :key="g.x">
+          <g v-for="g in groups" :key="g.text">
             <rect :x="g.x" :y="g.y" :width="g.w" :height="g.h" rx="12" class="area" />
             <text :x="g.x+g.w/2" :y="g.y+22" class="heading">{{ g.text }}</text>
           </g>
           <path v-for="(e,i) in edges" :key="i" :d="e.d" :stroke="colors[e.tone]" stroke-width="1.5" fill="none"
-                :stroke-dasharray="e.tone === 'loop' ? '5 3' : undefined" :marker-end="'url(#'+kind+'-'+e.tone+')'" />
+                :stroke-dasharray="['loop','binding'].includes(e.tone) ? '5 3' : undefined" :marker-end="'url(#'+kind+'-'+e.tone+')'" />
           <text v-for="l in labels" :key="l.text" :x="l.x" :y="l.y" :fill="colors[l.tone]">{{ l.text }}</text>
           <g v-for="(n,i) in nodes" :key="i" :class="n.tone">
             <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="7" />
@@ -163,9 +222,9 @@ text:not([fill]) { fill: var(--vp-c-text-1) }
 .heading { font-weight: 650; paint-order: stroke; stroke: var(--vp-c-bg-soft); stroke-width: 8px }
 rect { stroke: var(--vp-c-divider); fill: var(--vp-c-bg) }
 .area { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
-.main rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1) }
-.cache rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1) }
-.input rect { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
+g.main rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1) }
+g.cache rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1) }
+g.input rect { fill: var(--vp-c-bg-soft); stroke: var(--vp-c-text-3) }
 dialog { margin: auto; border: 0; padding: 14px; background: var(--vp-c-bg); color: var(--vp-c-text-1); border-radius: 12px; width: min(96vw, 1040px) }
 dialog::backdrop { background: #0009 }
 .close { display: block; margin: 0 0 8px auto; padding: 4px 10px; color: var(--vp-c-brand-1) }

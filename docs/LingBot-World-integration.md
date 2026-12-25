@@ -3,7 +3,7 @@ description: LingBot-World 2.0 Causal Fast 14B 的张量契约、单阶段 AR-Di
 ---
 
 <script setup>
-import ARDiffusionArchitecture from './components/ARDiffusionArchitecture.vue'
+import LingBotFlow from './components/LingBotFlow.vue'
 import LingBotBudget from './components/LingBotBudget.vue'
 </script>
 
@@ -26,7 +26,7 @@ import LingBotBudget from './components/LingBotBudget.vue'
 | 上游能力 | nano 首版决策 | 原因 |
 |---|---|---|
 | 一个长请求持续输出 Chunk | 用 `req_id` 关联全部状态，单活跃请求 | 暂无需跨请求 Session 表和淘汰策略 |
-| Runner 绑定 KV，Pipeline 解释模型条件 | Stage 暂代 Runner 职责，通过 Protocol 调用模型 | 减少执行层次，保持状态所有权清晰 |
+| Runner 绑定 KV，Pipeline 解释模型条件 | Stage 调度，独立 Runner 通过 Protocol 调用模型 | 区分调度进度与 KV 生命周期 |
 | Paged KV、Sink、近期窗口 | 先用连续张量建立参考，再复现窗口 | 可以独立检查历史选择和物理映射 |
 | 视频流输出与实时控制 | 先固定轨迹，再注入结构化相机事件 | 同一轨迹可同时验证离线和在线路径 |
 | 多卡并行、编译与低精度优化 | 延后到单卡基线通过 | 避免数值差异与调度错误相互干扰 |
@@ -126,6 +126,9 @@ $$
 |---|---|
 | `CausalDiffusionRequestState` | 保存请求 ID、Chunk 编号、Chunk 内步数、当前 Latent、时间表、随机数生成器和模型状态引用 |
 | `ARDiffusionPipelineProtocol` | 约定条件准备、预测、更新、解码与关闭方法 |
+| `ARDiffusionModelRunner` | 初始化请求资源，每步绑定 KV 并执行 Pipeline，结束时回收资源 |
+| `ARDiffusionKVCacheSpec` | 声明层数、头数、每帧 Token 数、窗口和 dtype |
+| `ARDiffusionKVState` | 持有请求独立的缓存引用、已提交长度和临时状态 |
 | `VideoKVCache` | 读取历史、预留当前 Chunk、逐层暂存、按 Chunk 提交与释放 |
 | `CausalDiffusionStage` | 推进状态机，输出部分结果，处理取消和异常 |
 
@@ -133,9 +136,9 @@ $$
 
 ### ARDiffusionPipelineProtocol 在架构中的位置
 
-<ARDiffusionArchitecture />
+<LingBotFlow kind="runtime" />
 
-以一次去噪为例，`CausalDiffusionStage` 决定何时调用 `denoise_step(state)`，`ARDiffusionPipelineProtocol` 约定该方法的输入与返回值，`LingBotWorldPipeline` 负责把相机条件、文本向量和历史 KV 交给 DiT。运行时 Stage 直接调用具体 Pipeline，Protocol 只描述接口。
+`ARDiffusionModelRunner` 管理请求资源并调用具体 Pipeline。`LingBotDMDBlockRunner` 只负责模型侧的 DMD 预测、采样更新和 Clean KV Commit。前者按请求管理缓存，后者使用绑定的缓存视图。
 
 ### 一次调度的伪代码
 
@@ -147,17 +150,10 @@ def step(self):
     try:
         if state.step_in_chunk == 0:
             self.apply_pending_updates(state)
-            if state.chunk_idx == 0:
-                self.pipeline.prepare_encode(state)
-            else:
-                self.pipeline.prepare_next_chunk(state)
-
-        pred = self.pipeline.denoise_step(state)
-        self.pipeline.step_scheduler(state, pred)  # 推进 Latent 和 Chunk 内步数
-        if state.step_in_chunk < len(state.timesteps):
+        video = self.runner.execute_step(state)
+        if video is None:
             return []
 
-        video = self.pipeline.post_decode(state)  # 写回历史并解码
         last = state.chunk_idx + 1 == state.num_chunks
         output = self.make_output(state, video, finished=last)
         if last:
@@ -169,6 +165,25 @@ def step(self):
     except Exception:
         self.release(state)
         raise
+```
+
+Runner 每次执行时临时绑定 KV。下例的绑定作用域结束后，请求仍拥有历史 KV。
+
+```python
+def execute_step(self, state):
+    kv_state = self.sessions[state.req_id]
+    with self.pipeline.bind_ar_diffusion_state(kv_state):
+        if state.step_in_chunk == 0:
+            if state.chunk_idx == 0:
+                self.pipeline.prepare_encode(state)
+            else:
+                self.pipeline.prepare_next_chunk(state)
+
+        pred = self.pipeline.denoise_step(state)
+        self.pipeline.step_scheduler(state, pred)
+        if state.step_in_chunk < len(state.timesteps):
+            return None
+        return self.pipeline.post_decode(state)
 ```
 
 `release()` 应可重复调用。写回途中失败时丢弃未提交的状态，关闭请求并回收缓存。若解码在提交后失败，同样终止请求，避免重试时重复提交。
@@ -190,7 +205,9 @@ def step(self):
 ```text
 nano_vllm_omni/
 ├── stages/causal_diffusion/
-│   ├── stage.py            # 调度与执行协议
+│   ├── stage.py            # 调度与部分输出
+│   ├── model_runner.py     # 请求执行与 KV 绑定
+│   ├── protocol.py         # 模型执行契约
 │   ├── state.py            # 通用请求进度
 │   └── kv_cache.py         # 历史缓存契约和存储
 └── models/lingbot_world/
@@ -200,6 +217,7 @@ nano_vllm_omni/
     ├── transformer.py      # 视频主干
     ├── attention.py        # 时空位置与历史可见性
     ├── camera.py           # 相机几何与条件
+    ├── dmd_block.py        # DMD 预测和历史提交
     ├── scheduler.py        # DMD 采样更新
     └── vae.py              # 有状态编解码
 ```
