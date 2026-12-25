@@ -167,6 +167,23 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
         node(x,299,264,'已提交帧数 = '+(i?3:6),'input')
       }
       return [332,'两个 Session 的隔离示意。共享规格与模型权重，每个请求独立维护已提交位置和缓存引用。']
+    case 'dense-kv': {
+      node(342,30,224,'DenseVideoKVCache','main')
+      const sections = [
+        [6, 232, 'Static Configuration', [['_spec'], ['_capacity_tokens'], ['_device']]],
+        [250, 166, 'Tensor Storage', [['_keys', 'kv-read'], ['_values', 'kv-read']]],
+        [428, 250, 'Runtime State', [['_committed_tokens', 'spec'], ['_written_layers', 'spec'], ['_released']]],
+      ]
+      for (const [x, width, title, fields] of sections) {
+        group(x,92,width,224,title)
+        fields.forEach(([name, tone], i) => {
+          const y = 151 + i*66 + (3-fields.length)*33
+          node(x+width/2+12,y,width-48,name,tone)
+          wire('M342 50 V72 H'+(x+12)+' V'+y+' H'+(x+36))
+        })
+      }
+      return [324,'M2.3 设计 · _capacity_tokens 决定预分配容量，_committed_tokens 决定 Attention 可读取的历史长度。',684]
+    }
     case 'pages':
       row(32,['Chunk 0','Chunk 1','Chunk 2'],'main')
       row(106,['Block Table · [2, 5]','Block Table · [0, 3]','Block Table · [1, 4]'],'cache')

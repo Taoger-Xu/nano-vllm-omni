@@ -167,7 +167,11 @@ TP2 一列仅说明分片后的本地几何。SP 的缓存布局取决于 Attent
 
 ### DenseVideoKVCache 与 PagedVideoKVCache
 
-Dense KV 连续存储每层的 K 和 V。Paged KV 通过页表把逻辑 Token 位置映射到物理页。两种布局应提供相同的可见历史。
+Dense KV 的 K、V 分别采用 `[Layers, Capacity Tokens, KV Heads, Head Dim]` 布局。每层写入完成后更新 `_written_layers`，全部 Layer 写完后统一推进 `_committed_tokens`。
+
+<LingBotFlow kind="dense-kv" />
+
+Paged KV 通过页表把逻辑 Token 位置映射到物理页。两种布局应提供相同的可见历史。
 
 <LingBotFlow kind="pages" />
 
