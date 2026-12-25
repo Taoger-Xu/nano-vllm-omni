@@ -4,20 +4,20 @@ const dialog = ref(null)
 const actors = ['User','Model API','Orchestrator','Stage','AR Engine','Executor','Runner','Pipeline','KVState']
 // 同一行可以穿过多个转发组件，短线标出每次交接。
 const rows = [
-  [0,1,'stream'], [1,2,'submit'], [2,3,'add_request'],
-  [3,6,'initialize_request'], [6,7,'读取 Spec'], [6,8,'创建请求缓存'],
+  [0,1,'请求视频'], [1,2,'提交请求'], [2,3,'请求入队'],
+  [3,6,'初始化会话'], [6,7,'读取 Spec'], [6,8,'创建请求缓存'],
   '每个 Chunk × 3',
   '每个采样 Step × 4',
-  [2,3,'step'],[3,6,'execute_step(command)'],[6,8,'Bind'],
+  [2,3,'step'],[3,6,'执行一步'],[6,8,'Bind'],
   [6,7,'准备条件 ¹'],[6,7,'预测'],[6,7,'更新'],
   '仅在第 4 步执行',
-  [6,7,'post_decode'],[7,8,'Commit'],[7,6,'解码结果'],
+  [6,7,'提交与解码'],[7,8,'Commit'],[7,6,'解码结果'],
   '每个 Step 返回',
-  [6,8,'Unbind'],[6,3,'StepResult'],
+  [6,8,'Unbind'],[6,3,'单步结果'],
   '仅在 Chunk 完成时输出',
-  [3,2,'StageOutput'],[2,1,'OmniOutput'],[1,0,'Video Chunk'],
+  [3,2,'输出视频'],[2,1,'路由结果'],[1,0,'Video Chunk'],
   '最终清理 · 正常结束、取消或异常',
-  [3,6,'release_request'],[6,7,'关闭会话'],[6,8,'Release']
+  [3,6,'释放请求'],[6,7,'关闭会话'],[6,8,'Release']
 ]
 const x = i => 65 + i*120
 const height = 70 + rows.length*36
@@ -49,7 +49,7 @@ const height = 70 + rows.length*36
       </svg>
     </div>
     <button @click="dialog.showModal()">放大查看 ↗</button>
-    <figcaption>¹ 仅在每个 Chunk 第一次预测前准备条件。蓝色为调用，绿色为返回。Model API 指 LingBotWorldEngine，AR Engine 指 ARDiffusionEngine。</figcaption>
+    <figcaption>¹ 仅在每个 Chunk 第一次预测前准备条件。</figcaption>
     <dialog ref="dialog" @click.self="dialog.close()" aria-label="请求时序图">
       <button @click="dialog.close()">关闭 ×</button>
       <div class="viewport"><svg :viewBox="'0 0 1090 '+height"><use href="#request-journey" /></svg></div>

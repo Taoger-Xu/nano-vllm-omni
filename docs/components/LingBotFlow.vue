@@ -36,7 +36,7 @@ if (kind === 'chunks') {
   for (const [i,t] of ['噪声','①','②','③','④'].entries()) label(17,98+i*53,t)
 } else if (kind === 'runtime') {
   height=1057
-  caption='nano 拟议执行架构。实线表示调用或资源管理，橙色虚线表示接口实现与可选后端，绿色虚线表示当前请求的 KV 绑定。'
+  caption='LingBot-World 的执行链路与资源归属'
   node(188,27,206,'User Request')
   node(188,85,206,'LingBotWorldEngine')
   node(188,143,206,'Orchestrator')

@@ -24,7 +24,7 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       node(501,216,86,'stream')
       node(627,216,146,'update_camera')
       node(754,216,88,'abort')
-      return [250,'LingBotWorldEngine 负责五项装配工作，并通过 User API 提供四个操作。箭头表示职责归属。',810]
+      return [250,'LingBotWorldEngine 的装配职责与用户接口',810]
     case 'topology':
       node(330,28,224,'Orchestrator','main')
       fork(330,48,trio,88)
@@ -33,29 +33,37 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       node(330,177,202,'DiffusionStage','main')
       node(548,177,202,'CausalDiffusionStage','main')
       trio.forEach(x=>wire('M'+x+' 128 V157'))
-      return [332,'三个独立的拓扑示例。Orchestrator 通过同一组 Stage 接口驱动不同模型。']
+      return [332,'三种模型的 Stage 拓扑']
     case 'lifecycle':
-      column(300,30,222,['Waiting · add_request','Preparing · 条件准备','Denoising · 预测与更新','Committing · Clean KV','Decoding · VAE','Emitting · 返回 Chunk','Finished','Released'])
-      wire('M411 154 H538 V123 H354 V134','loop')
-      label(542,111,'继续去噪','loop')
-      wire('M189 340 H64 V92 H189','loop')
-      label(121,234,'下一 Chunk','loop')
-      node(538,340,188,'Aborted / Failed','input')
-      wire('M411 92 H644 V340 H632','loop')
-      wire('M411 154 H644 V340 H632','loop')
-      wire('M411 216 H644 V340 H632','loop')
-      wire('M411 278 H644 V340 H632','loop')
-      wire('M538 360 V464 H411')
-      label(525,263,'取消或异常','loop')
-      return [498,'正常结束、取消和异常都进入同一清理路径。图中为逻辑状态，单次 step 可经过多个状态。']
+      column(312,28,232,['Waiting · 等待调度','Preparing · 锁定条件','Denoising · 预测与更新'],68)
+      node(312,246,232,'去噪是否完成？','input')
+      node(312,328,232,'Committing · 提交 Clean KV')
+      node(312,396,232,'Decoding · 流式解码')
+      node(312,464,232,'Emitting · 输出 Chunk')
+      node(312,546,232,'还有下一个 Chunk？','input')
+      node(312,628,232,'Finished · 请求完成','cache')
+      node(312,704,232,'Released · 释放 Session','cache')
+      chain(312,[164,246,328,396,464,546,628,704])
+      wire('M196 246 H60 V164 H196','loop')
+      label(129,226,'否 · 下一步','loop')
+      label(338,293,'是')
+      wire('M196 546 H30 V96 H196','loop')
+      label(113,534,'是 · 下一 Chunk','loop')
+      label(338,593,'否')
+      node(548,396,184,'任一活跃状态','input')
+      node(548,546,184,'Aborted / Failed','input')
+      wire('M548 416 V526','loop')
+      label(494,468,'取消或异常','loop')
+      wire('M548 566 V704 H428','loop')
+      return [736,'去噪循环以 Step 为单位，生成循环以 Chunk 为单位。正常结束、取消和失败共用释放路径。']
     case 'states':
       node(330,30,230,'Request · req_id','main')
       fork(330,50,trio,88)
       row(108,['Stage','ModelRunner','Pipeline'],'main')
       row(174,['RequestState','KVState','LingBotWorldState'],'cache')
       trio.forEach(x=>wire('M'+x+' 128 V154'))
-      row(242,['chunk_idx|step_in_chunk','History KV|Scratch KV','Latent · RNG|Camera Pose'])
-      row(297,['pending_updates|finished','Cross-Attention KV|committed_frames','Image Condition|VAE Temporal Cache'])
+      row(242,['Chunk 序号|去噪进度','History KV|Scratch KV','Latent · RNG|Camera Pose'])
+      row(297,['待处理事件|请求状态','Cross-Attention KV|已提交帧数','Image Condition|VAE Temporal Cache'])
       trio.forEach(x=>wire('M'+x+' 194 V222'))
       return [330,'同一个 req_id 关联三类状态。Stage 保存调度进度，设备张量留在 Runner 所在进程。']
     case 'backend':
@@ -66,7 +74,7 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       fork(330,172,[495],218,'loop')
       column(165,238,260,['LocalExecutor · 单进程','ARDiffusionModelRunner'])
       column(495,238,260,['DistributedExecutor · 多进程','Worker × N'])
-      return [336,'实线为单卡路径，虚线为未来的分布式路径。单卡 Runner 可直接实现 Executor Protocol。']
+      return [336,'单卡与分布式执行后端']
     case 'ranks':
       node(330,26,248,'DistributedExecutor','main')
       fork(330,46,[150,510],90)
@@ -78,23 +86,23 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       label(330,211,'NCCL','cache')
       return [330,'双卡示意。Executor 分发命令和汇总结果，模型在对应算子中执行集合通信。']
     case 'runner':
-      node(330,26,244,'execute_step(command)','main')
-      node(330,86,244,'按 req_id 查找 Session')
+      node(330,26,244,'单步执行','main')
+      node(330,86,244,'按请求 ID 查找 Session')
       wire('M330 46 V66')
       fork(330,106,[166,494],136)
       node(166,156,222,'ARDiffusionKVState','cache')
       node(494,156,222,'LingBotWorldState','cache')
       for (const x of [166,494]) wire('M'+x+' 176 V195 H330 V214')
-      column(330,234,300,['Bind · 绑定 KV 视图','按需准备条件','denoise_step','step_scheduler','Chunk 完成？'])
+      column(330,234,300,['Bind · 绑定 KV 视图','按需准备条件','DiT 预测','DMD 更新','去噪完成？'])
       wire('M480 482 H545 V533')
       label(566,512,'是')
-      node(545,553,184,'post_decode','cache')
+      node(545,553,184,'提交 KV 并解码','cache')
       wire('M545 573 V604 H465')
       wire('M330 502 V584')
       label(303,549,'否')
       node(330,604,270,'Unbind · 解除绑定','main')
       wire('M330 624 V647')
-      node(330,667,270,'StepResult → Executor')
+      node(330,667,270,'返回单步结果')
       return [697,'每次调用均解除绑定。未完成的请求继续持有 KV。异常时退出绑定作用域后再释放请求。']
     case 'spec':
       row(32,['Model Config','Pipeline','KVCacheSpec'],'main')
@@ -114,7 +122,7 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
         node(x,170,264,'KVState · Request '+(i?'B':'A'),'cache')
         wire('M'+x+' 190 V215')
         node(x,240,264,'History KV · Scratch KV|Cross-Attention KV','plain',50)
-        node(x,299,264,'committed_frames = '+(i?3:6),'input')
+        node(x,299,264,'已提交帧数 = '+(i?3:6),'input')
       }
       return [332,'两个 Session 的隔离示意。共享规格与模型权重，每个请求独立维护已提交位置和缓存引用。']
     case 'pages':
