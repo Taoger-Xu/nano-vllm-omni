@@ -114,6 +114,8 @@ nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右
 
 第 4 次调度完成去噪、历史提交和解码，用户收到了前 9 帧。此时还差 24 帧。**下一步该从哪里继续？** 模型已经算出了当前 Chunk，框架还要记住生成进度、保留场景历史，并决定下一条相机指令何时生效。
 
+下图按 nano 的目标架构说明各组件如何协作。当前已实现调度、Session、连续 KV 存储和绑定接口，Runner 的 KV 生命周期集成与 LingBot-World 模型计算仍待接入。
+
 ### 3.1 如何一边生成，一边交付？ {#m2-runtime}
 
 在 Omni 中，**Stage 是框架可以调度的执行单元**。LingBot-World 的多个 Chunk 可以由同一个 Stage 连续生成。每次调度推进一个去噪 Step，Stage 根据返回结果做三个决定。
@@ -134,9 +136,35 @@ Stage 发出请求 ID、Chunk 编号和 Step 编号。**Runner** 找到这个请
 
 <LingBotFlow kind="roles" />
 
+#### Stage 如何把一步计算交给 Runner？
+
+第 5 次调度准备生成 Chunk 1。Stage 从请求进度中取出 `(A, 1, 0)`，表示请求 A、Chunk 1、Step 0。Engine 将命令交给执行后端。nano 单卡路径由 Runner 直接实现 Executor 接口。
+
+<LingBotFlow kind="dispatch" />
+
+这一步返回 `chunk_finished=False`，Stage 将下一条命令推进到 `(A, 1, 1)`。直到第 8 次调度，Runner 才返回 Chunk 1 的 12 帧。
+
+#### 为什么把执行后端单独抽象出来？
+
+Stage 只关心一步计算何时完成。把后端操作固定下来，以后将计算分发到多个设备时，Stage 仍能发送相同的命令、读取相同的结果。
+
+<LingBotFlow kind="executor-api" />
+
 ### 3.2 下一步如何接着上一次计算？ {#m2-binding}
 
 假设请求 A 已生成前 9 帧，请求 B 刚提交。两者可以复用同一套模型权重，但 B 的第一帧不应该看到 A 的场景。Runner 为每个请求建立独立的 **Session**，用请求 ID 找回它。
+
+#### Runner 如何找到正确的状态？
+
+<LingBotFlow kind="runner-tree" />
+
+**Model State** 保存模型继续计算所需的数据，**KV State** 指向已提交的历史。**Expected Position** 用于校验命令顺序。若 Runner 预期执行 `(1, 0)` 却收到 `(1, 1)`，它会拒绝跳过第一步。
+
+图中 A、B 展示 Runner 的隔离能力。nano 当前的 Stage 每次只调度一个活跃请求。
+
+#### Pipeline 如何使用当前请求的历史？
+
+Runner 先按请求 ID 选择 Session，再把该 Session 的 KV 临时绑定到 Pipeline。
 
 <LingBotFlow kind="step-binding" />
 
@@ -147,11 +175,21 @@ Stage 发出请求 ID、Chunk 编号和 Step 编号。**Runner** 找到这个请
 | Self-Attention 的 Key 和 Value（KV） | 让新 Chunk 读取已有场景 | 保留可见历史 |
 | VAE 时序特征 | 让解码器接着上一帧输出 | 跨 Chunk 保留到请求结束 |
 
-**绑定**就是在执行一个 Step 前，让共享的 Pipeline 临时引用当前 Session 的 KV。Step 返回或抛出异常时解除引用。正常返回后，KV 仍由 Session 持有，下一步可以继续使用。
+Pipeline 通过可选的 `ARDiffusionKVCapability` 声明 KV 规格和绑定入口。每步结束或抛出异常时解除绑定，正常返回后 Session 继续持有 KV。
+
+#### 哪些计算交给模型实现？
+
+Runner 只安排调用时机。Pipeline 实现条件编码、去噪、采样更新和解码。接口按调用时机分成三组。
+
+<LingBotFlow kind="pipeline-steps" />
+
+以第 5 次调度为例，Pipeline 先准备 Chunk 1 的相机条件和噪声，再执行一次预测并更新 Latent。第 6 次调度直接从更新后的 Latent 继续，重复准备噪声会丢失上一步的结果。
 
 ### 3.3 开始生成前，如何为历史预留显存？ {#m2-spec}
 
 Pipeline 知道模型有多少层、每层有多少个 KV Head。Runner 知道请求需要生成多少个 Chunk。两者通过一份 **KV 规格**确定存储大小。以 480 × 832、BF16、单卡保留全部历史为例：
+
+<LingBotFlow kind="spec-fields" />
 
 | 推导步骤 | 计算 | 结果 |
 |---|---|---|
@@ -162,34 +200,45 @@ Pipeline 知道模型有多少层、每层有多少个 KV Head。Runner 知道�
 
 最简单的实现是分别为 K、V 分配连续 Tensor。**预留容量和可读历史是两个量**。即使已经为 14,040 个 Token 分配空间，请求刚开始时仍然只能读到 0 个历史 Token。
 
+#### 规格、状态和存储如何连接？
+
+Session 通过 KV State 访问 Cache。模型使用统一的读写接口（Protocol），具体的存储实现负责定位 K 和 V。这样将连续存储换成分页存储时，模型仍能沿用同一套提交规则。
+
+<LingBotFlow kind="cache-tree" />
+
 ### 3.4 同一个 Chunk 算了五次，为什么历史只增长一次？ {#m2-commit}
 
 生成 Chunk 1 时，Chunk 0 已经留下 4,680 个 Token。前四次预测（Probe）反复修改同一个 Chunk 的 Latent。如果每次都追加 KV，下一次预测就会把同一时间段的旧版本当成过去的场景。
 
+#### Cache 需要提供哪些操作？
+
+<LingBotFlow kind="video-kv" />
+
+#### 哪一步改变可读历史？
+
 <LingBotFlow kind="history-boundary" />
 
-1. **读取历史**。四次 Probe 都读取 Chunk 0。每次预测产生的临时 KV 只供当次 Attention 使用。
-2. **暂存写入**。最后一次去噪更新完成后，用 Clean Latent 再执行一次前向（Clean Forward），逐层写入 Chunk 1 的 KV。
-3. **统一提交**。40 层全部成功后，Cache 将可读长度从 4,680 推进到 9,360。下一次 Attention 才能看到完整的 Chunk 1。
+1. **读取历史**。四次 Probe 都用 `read` 读取 Chunk 0。每次预测产生的临时 KV 只供当次 Attention 使用。
+2. **暂存写入**。最后一次去噪更新完成后，用 Clean Latent 再执行一次前向（Clean Forward），用 `begin_chunk` 开始一次写入，再用 `write_layer` 逐层暂存 Chunk 1 的 KV。
+3. **统一提交**。40 层全部成功后，`commit_chunk` 将可读长度从 4,680 推进到 9,360。下一次 Attention 才能看到完整的 Chunk 1。
 
-如果第 20 层写入失败，Cache 丢弃本次待提交的写入，可读长度仍为 4,680。这样每一层看到的历史都会结束在同一个 Chunk 边界。
+如果第 20 层写入失败，调用方用 `discard_chunk` 丢弃本次待提交的写入，可读长度仍为 4,680。这样每一层看到的历史都会结束在同一个 Chunk 边界。
 
 ### 3.5 什么时候可以释放资源？ {#m2-runner}
 
-Runner 负责请求资源的完整生命周期。Stage 只需要通知 Runner 请求何时开始、何时结束。
+第 4 次调度结束时，Runner 解除临时绑定，Session 继续保存 KV 和 VAE 特征。第 12 次调度结束时，后续已无 Chunk 需要这些状态，Runner 才能清理整个 Session。
 
-| 时机 | Runner 的处理 |
-|---|---|
-| 请求首次执行 | 创建 Session，根据模型规格和请求长度分配 KV |
-| 一个 Step 返回 | 解除 Pipeline 的临时绑定，保留 Session |
-| 一个 Chunk 输出 | 后续还有 Chunk 时，保留 KV 和 VAE 特征 |
-| 正常结束、取消或执行失败 | 关闭模型状态，释放 KV，移除 Session |
+<LingBotFlow kind="release-paths" />
 
-**nano 实现进度**：单请求调度、Session、连续 KV 存储和绑定接口已实现。Runner 仍需接通 KV 的分配、绑定和释放，LingBot-World 的模型计算也待接入。具体接口见[接入设计与验收计划](./LingBot-World-integration#runner)。
+如果用户取消仍在等待的请求，Stage 直接将它移出队列。此时 Runner 尚未创建 Session，也没有 KV 需要回收。
+
+[查看 Runner 的接入设计与验收计划](./LingBot-World-integration#runner)
 
 ### 3.6 动作在去噪过程中到达怎么办？
 
 如果用户在 Chunk 1 的第二次去噪时按下右转，框架先记录动作。Chunk 1 的四次预测和 Clean Forward 使用同一组相机条件。准备 Chunk 2 时再应用右转，因此最早改变的是第 22 帧（索引 21）。下图可以切换动作到达的时机。
+
+<LingBotFlow kind="action-path" />
 
 <WorldFigure kind="control" />
 
@@ -200,6 +249,8 @@ Runner 负责请求资源的完整生命周期。Stage 只需要通知 Runner �
 当前 Dense Cache 容量固定，空间不足时拒绝开启下一个 Chunk。以下是后续扩展方案。
 
 **窗口决定哪些历史可见，页表决定它们存在哪里。** Attention Sink 固定保留早期位置，滑动窗口保留近期位置。实际窗口大小和相机历史检索策略取决于模型配置。
+
+<LingBotFlow kind="history-policy" />
 
 <WorldFigure kind="pages" />
 

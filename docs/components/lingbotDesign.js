@@ -10,6 +10,106 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const trio = [112, 330, 548]
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
+    case 'dispatch':
+      node(330,28,240,'CausalDiffusionStage','main')
+      fork(330,48,trio,82)
+      row(102,['Waiting Queue','RequestState','StageOutput'])
+      row(168,['按提交顺序等待','Chunk 编号 · Step 编号','当前帧 · 请求结束标记'],'input')
+      trio.forEach(x=>wire('M'+x+' 122 V148'))
+      node(172,246,296,'ARDiffusionStepCommand|req_id · chunk_idx · step_in_chunk','main',56)
+      node(488,246,296,'ARDiffusionStepResult|chunk_finished · payload','cache',56)
+      wire('M275 188 V202 H172 V218')
+      wire('M488 218 V202 H548 V188','cache')
+      node(330,330,420,'ARDiffusionEngine → Executor → Runner')
+      wire('M172 274 V310','main')
+      wire('M488 310 V274','cache')
+      return [360,'命令只带请求 ID 和执行位置。Runner 每步返回完成信号，仅在 Chunk 完成时附带输出。']
+    case 'executor-api':
+      node(330,26,234,'ARDiffusionEngine','main')
+      node(330,88,234,'ARDiffusionExecutor')
+      wire('M330 46 V68')
+      fork(330,108,[94,263,421,577],146)
+      for (const [x,w,method,task] of [
+        [94,170,'initialize_request','创建请求'],
+        [263,150,'execute_step','执行一步'],
+        [421,150,'release_request','清理单个请求'],
+        [577,138,'shutdown','关闭后端'],
+      ]) {
+        node(x,172,w,method+'|'+task,'plain',52)
+      }
+      return [210,'Engine 持有执行后端。Executor 规定后端要提供的四个操作，单卡由 Runner 实现。']
+    case 'runner-tree':
+      node(330,28,252,'ARDiffusionModelRunner','main')
+      fork(330,48,trio,82)
+      node(112,102,202,'Shared Pipeline','main')
+      node(330,102,202,'Session Table')
+      node(548,102,202,'_closed')
+      fork(330,122,[165,495],160)
+      for (const [i,x] of [165,495].entries()) {
+        const id = i ? 'B' : 'A'
+        node(x,180,216,'Session '+id,'main')
+        for (const [j,name] of ['Model State','KV State','Expected Position'].entries()) {
+          const y = 242+j*54
+          node(x+14,y,232,name+' '+id,j===1?'cache':'plain')
+          wire('M'+(x-74)+' 200 V210 H'+(x-126)+' V'+y+' h24', j===1?'cache':'base')
+        }
+      }
+      return [383,'权重由 Pipeline 共享。Session Table 按请求 ID 隔离状态。_closed 标记整个 Runner 是否已关闭。']
+    case 'pipeline-steps':
+      node(330,26,286,'ARDiffusionPipelineProtocol','main')
+      fork(330,46,trio,80)
+      row(100,['请求开始与结束','每个 Chunk 的准备','每次调度的计算'],'input')
+      for (const [i,methods] of [
+        ['initialize_state','close_session'],
+        ['prepare_encode','prepare_next_chunk'],
+        ['denoise_step','step_scheduler','post_decode'],
+      ].entries()) {
+        methods.forEach((method,j)=>{
+          const y=166+56*j
+          node(trio[i]+8,y,184,method,method==='post_decode'?'cache':'plain')
+          wire('M'+(trio[i]-96)+' 120 V'+y+' h12')
+        })
+      }
+      return [310,'首个 Chunk 调用 prepare_encode，后续调用 prepare_next_chunk。仅在最后一步调用 post_decode，提交历史并解码。']
+    case 'cache-tree':
+      column(330,26,246,['ARDiffusionSession','ARDiffusionKVState','VideoKVCache Protocol'])
+      wire('M330 170 V218','cache')
+      wire('M453 150 H548 V218','binding')
+      node(330,238,226,'DenseVideoKVCache','cache')
+      node(548,238,196,'PagedVideoKVCache','input')
+      label(600,194,'后续扩展')
+      node(106,238,192,'ARDiffusionKVCacheSpec','main')
+      wire('M217 238 H202')
+      fork(330,258,[84,248,412,576],306)
+      for (const [i,name] of ['K Tensor','V Tensor','Committed Tokens','Written Layers'].entries()) {
+        node(84+i*164,326,154,name,i<2?'plain':'cache')
+      }
+      return [360,'Spec 描述形状与精度。K、V 保存数据，Committed Tokens 限定可读范围，Written Layers 记录本次已写入的层。']
+    case 'release-paths':
+      row(26,['最后一个 Chunk','用户取消','执行异常'],'input')
+      trio.forEach(x=>wire('M'+x+' 46 V66 H330 V88'))
+      node(330,108,260,'Runner · release_request','main')
+      wire('M330 128 V152')
+      node(330,172,260,'从 Session Table 移除请求')
+      fork(330,192,[164,496],226)
+      node(164,252,274,'Pipeline · close_session|清理模型状态','plain',52)
+      node(496,252,274,'Cache · release|释放 K / V Tensor','cache',52)
+      return [290,'三个出口共用一条清理路径。即使模型清理失败，Runner 也需要释放该请求的 KV。']
+    case 'action-path':
+      row(30,['相机输入','待处理动作','下一 Chunk 的条件'],'main')
+      wire('M213 30 H229'); wire('M431 30 H447')
+      row(104,['速度或位姿增量','保留最新值或顺序合成','Camera Processor'])
+      trio.forEach(x=>wire('M'+x+' 50 V84'))
+      return [140,'输入可以随时到达。框架在 Chunk 边界取出动作，模型负责把动作编码为相机条件。']
+    case 'history-policy':
+      node(330,26,248,'History KV','cache')
+      fork(330,46,[164,496],80)
+      node(164,100,288,'可见范围 · Attention','main')
+      node(496,100,288,'物理布局 · Cache','main')
+      fork(164,120,[84,244],160)
+      fork(496,120,[416,576],160)
+      for (const [x,text] of [[84,'Attention Sink'],[244,'Sliding Window'],[416,'Page Table'],[576,'Physical Pages']]) node(x,180,150,text)
+      return [210,'Attention 选择历史位置，页表将保留的位置映射到物理页。']
     case 'roles': {
       const rows = [
         ['Stage · 决定下一步执行什么', ['Waiting Queue','Chunk Progress','Step Progress','Streaming Output']],
@@ -161,26 +261,25 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       wire('M330 624 V647')
       node(330,667,270,'返回单步结果')
       return [697,'每次调用均解除绑定。未完成的请求继续持有 KV。异常时退出绑定作用域后再释放请求。']
-    case 'video-kv':
-      node(459,30,240,'VideoKVCache Protocol','spec')
-      fork(459,50,[124,287,561,848],102)
-      node(124,122,144,'Metadata','input')
-      node(287,122,92,'Read','kv-read')
-      node(561,122,112,'Write','kv-write')
-      node(848,122,114,'Lifecycle','input')
-      fork(124,142,[40,164],194)
-      node(40,214,66,'spec')
-      node(164,214,164,'committed_tokens')
-      wire('M287 142 V194')
-      node(287,214,66,'read')
-      fork(561,142,[386,502,620,749],194)
-      node(386,214,114,'begin_chunk')
-      node(502,214,102,'write_layer')
-      node(620,214,118,'commit_chunk')
-      node(749,214,122,'discard_chunk')
-      wire('M848 142 V194')
-      node(848,214,70,'release')
-      return [246,'Probe 仅读取已提交的 History KV。Clean Forward 逐层写入，所有 Layer 完成后统一 Commit。',918]
+    case 'video-kv': {
+      node(330,26,240,'VideoKVCache Protocol','main')
+      const branches = [
+        [104,178,'Metadata',['spec','committed_tokens']],
+        [266,108,'Read',['read']],
+        [424,166,'Write',['begin_chunk','write_layer','commit_chunk','discard_chunk']],
+        [586,124,'Lifecycle',['release']],
+      ]
+      fork(330,46,branches.map(b=>b[0]),82)
+      for (const [x,w,title,items] of branches) {
+        node(x,102,w,title,title==='Read'?'main':title==='Write'?'cache':'input')
+        items.forEach((item,i)=>{
+          const y=168+i*54
+          node(x+6,y,w-6,item)
+          wire('M'+(x-w/2+6)+' 122 V136 h-10 V'+y+' h13')
+        })
+      }
+      return [364,'read 只返回已提交的历史。写入可以提交或丢弃，release 则结束整个 Cache 的生命周期。']
+    }
     case 'spec-fields':
       group(5,6,228,273,'Transformer Config')
       group(245,6,230,273,'Video Geometry')
@@ -195,7 +294,7 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       chain(360,[64,126,188,250])
       node(601,96,198,'frames_per_chunk = 3')
       node(601,216,162,'dtype = BF16')
-      node(360,384,312,'ARDiffusionKVCacheSpec','spec')
+      node(360,384,312,'ARDiffusionKVCacheSpec','main')
       wire('M24 64 H15 V344 H238 V364')
       wire('M43 146 H34 V322 H278 V364')
       wire('M140 248 V300 H318 V364')
