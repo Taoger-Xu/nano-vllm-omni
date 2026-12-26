@@ -10,6 +10,63 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const trio = [112, 330, 548]
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
+    case 'roles': {
+      const rows = [
+        ['Stage · 决定下一步执行什么', ['Waiting Queue','Chunk Progress','Step Progress','Streaming Output']],
+        ['Runner · 为当前请求准备资源', ['Session Table','KV Allocation','Runtime Binding','KV Release']],
+        ['Pipeline · 执行模型计算', ['Condition Encoding','DMD Sampling','Clean Forward','Streaming Decode']],
+        ['Cache · 管理历史的读写', ['Tensor Storage','History Read','Pending Write','Commit / Discard']],
+      ]
+      rows.forEach(([title, items], i) => {
+        const y = 5 + i*126
+        group(5,y,622,90,title)
+        items.forEach((item,j) => node(91+j*152,y+57,146,item,i===3?'cache':i===0?'main':'plain',38))
+        if (i) wire('M316 '+(y-36)+' v36', i===3?'cache':'main')
+      })
+      wire('M627 176 H650 V428 H627','cache')
+      return [480,'Runner 为请求分配和释放 Cache。Pipeline 在计算过程中读取历史，并将完成的 Chunk 写入 Cache。']
+    }
+    case 'request-progress':
+      for (let i=0; i<3; i++) {
+        const x=114+i*216
+        group(x-103,6,206,182,'Chunk '+i)
+        for (let j=0; j<4; j++) node(x-69+j*46,58,40,String(4*i+j+1),'main',34)
+        wire('M'+x+' 75 V94')
+        node(x,112,174,'提交历史 · 解码','cache',36)
+        wire('M'+x+' 130 V146')
+        node(x,162,174,['输出帧 0–8','输出帧 9–20','输出帧 21–32'][i],'plain',32)
+        wire('M'+x+' 188 V212')
+        node(x,232,190,i===2?'结束并释放请求':'保留状态，继续生成',i===2?'plain':'cache')
+      }
+      return [260,'蓝色数字是调度次数。第 4、8、12 次调度都产生输出，只有第 12 次结束整个请求。']
+    case 'step-binding':
+      node(330,26,248,'Runner · 执行请求 A','main')
+      wire('M330 46 V62 H162 V78','main')
+      for (const [i,x] of [162,498].entries()) {
+        group(x-146,78,292,139,'Session '+(i?'B':'A'))
+        node(x,135,254,'Latent · 相机条件 · VAE 特征')
+        node(x,187,254,i?'B 的历史 · 0 Tokens':'A 的历史 · 4,680 Tokens',i?'plain':'cache')
+      }
+      wire('M162 217 V274 H204','binding')
+      label(100,248,'本次绑定','cache')
+      node(330,274,252,'共享 Pipeline · 执行一步','main')
+      wire('M330 294 V320')
+      node(330,340,302,'解除绑定 · A 的历史仍保留','cache')
+      return [370,'示意两个独立请求先后使用同一套权重。执行 A 时，Pipeline 只能访问 A 的历史。']
+    case 'history-boundary': {
+      const stages = ['四次 Probe','逐层写入中','全部提交后']
+      const parts = ['Chunk 0','Chunk 1','Chunk 2']
+      parts.forEach((text,i)=>label(237+i*164,25,text,'input'))
+      stages.forEach((title,i)=>{
+        const y=64+i*84
+        label(75,y+5,title,'input')
+        node(237,y,156,'已提交','cache')
+        node(401,y,156,['临时 KV','待提交','已提交'][i],i===2?'cache':'main')
+        node(565,y,156,'空闲','input')
+        label(401,y+42,['预测时可读 4,680 Tokens','写入时可读 4,680 Tokens','提交后可读 9,360 Tokens'][i],'cache')
+      })
+      return [288,'绿色表示下一次 Attention 能读取的历史。Probe 的临时 KV 只参与当次计算，不占用历史写入位置。']
+    }
     case 'entry':
       node(405,30,226,'LingBotWorldEngine','main')
       fork(405,50,[87,228,359,479,611,750],103)

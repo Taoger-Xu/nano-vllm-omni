@@ -128,64 +128,7 @@ Executor 统一处理请求初始化、单步执行和资源回收。多卡模�
 
 ### Stage、Runner、Pipeline 与 Cache 的职责
 
-<!-- #region runtime-roles -->
-```mermaid
-flowchart TB
-    subgraph Stage["Stage · 调度"]
-        direction TB
-        A["Waiting Queue"]
-        B["Chunk Progress"]
-        C["Step Progress"]
-        D["Streaming Output"]
-    end
-
-    subgraph Runner["Runner · 资源管理"]
-        direction TB
-        E["Session Table"]
-        F["KV Allocation"]
-        G["Runtime Binding"]
-        H["KV Release"]
-    end
-
-    subgraph Pipeline["Pipeline · 模型计算"]
-        direction TB
-        I["Condition Encoding"]
-        J["DMD Sampling"]
-        K["Clean Forward"]
-        L["Streaming Decode"]
-    end
-
-    subgraph Cache["Cache · 存储管理"]
-        direction TB
-        M["Tensor Storage"]
-        N["History Read"]
-        O["Pending Write"]
-        P["Commit / Discard"]
-    end
-
-    Stage --> Runner
-    Runner --> Pipeline
-    Runner --> Cache
-    Pipeline --> Cache
-
-    style A fill:#dcfce7,color:#111
-    style B fill:#dcfce7,color:#111
-    style C fill:#dcfce7,color:#111
-    style D fill:#dcfce7,color:#111
-    style E fill:#dcfce7,color:#111
-    style F fill:#fef3c7,color:#111
-    style G fill:#fef3c7,color:#111
-    style H fill:#fef3c7,color:#111
-    style M fill:#dcfce7,color:#111
-    style N fill:#dcfce7,color:#111
-    style O fill:#dcfce7,color:#111
-    style P fill:#dcfce7,color:#111
-```
-
-**图例**　绿色表示已实现，黄色表示 M2.6 待接入 Runner 的 KV 操作，默认色表示待实现的 LingBot-World 模型计算。
-<!-- #endregion runtime-roles -->
-
-Runner 为 Session 分配和释放 KV Cache。Pipeline 在 Clean Forward 中逐层写入 KV，所有 Layer 写入成功后才提交整个 Chunk。
+<LingBotFlow kind="roles" />
 
 ### 单次 Step 的执行与绑定
 

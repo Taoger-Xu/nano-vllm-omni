@@ -112,145 +112,84 @@ nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右
 
 ## 3. 推理框架需要解决的问题
 
-**一次 Step 借用当前 Session 的 KV，一次 Chunk 提交一段历史，一个 Request 持有这段历史直到释放。** 这三个边界分别决定何时绑定、何时可读、何时回收。
+第 4 次调度完成去噪、历史提交和解码，用户收到了前 9 帧。此时还差 24 帧。**下一步该从哪里继续？** 模型已经算出了当前 Chunk，框架还要记住生成进度、保留场景历史，并决定下一条相机指令何时生效。
 
-### 3.1 谁负责调度、计算与存储？ {#m2-runtime}
+### 3.1 如何一边生成，一边交付？ {#m2-runtime}
 
-<!--@include: ./LingBot-World-integration.md#runtime-roles-->
+在 Omni 中，**Stage 是框架可以调度的执行单元**。LingBot-World 的多个 Chunk 可以由同一个 Stage 连续生成。每次调度推进一个去噪 Step，Stage 根据返回结果做三个决定。
 
-#### M2.1～M2.6 的组件依赖
+<LingBotFlow kind="request-progress" />
 
-```mermaid
-flowchart TB
-    S["CausalDiffusionStage"] -->|StepCommand| E["ARDiffusionEngine"]
-    E -->|ARDiffusionExecutor| R["ARDiffusionModelRunner"]
-    R -->|按 req_id 查找| SE["ARDiffusionSession"]
-    R -->|调用| P["ARDiffusionPipelineProtocol"]
-    SE -->|持有| M["model_state"]
-    SE -.->|M2.6 分配| K["M2.4 · ARDiffusionKVState"]
-    K -->|cache| C["M2.2 · VideoKVCache"]
-    C -->|连续存储| D["M2.3 · DenseVideoKVCache"]
-    D -->|形状与精度| SP["M2.1 · ARDiffusionKVCacheSpec"]
-    K -.->|M2.5 · Step 内绑定| P
-    style K fill:#fef3c7,color:#111
-    style D fill:#dbeafe,color:#111
-```
+| 执行结果 | Stage 的下一步 |
+|---|---|
+| 当前 Chunk 还要去噪 | 保持 Chunk 编号，推进 Step，暂不输出 |
+| 当前 Chunk 完成，后面还有 Chunk | 交付已解码帧，切换到下一个 Chunk，从 Step 0 开始 |
+| 最后一个 Chunk 完成 | 标记请求结束，释放资源，交付最后一批帧 |
 
-| 边界 | 谁做决定 | 完成后发生什么 |
+这里要分开记录 **Chunk 完成**和**请求完成**。如果只用一个结束信号，第 9 帧输出时就可能把生成后续 24 帧所需的历史一起释放。
+
+#### 一次调度由谁完成？
+
+Stage 发出请求 ID、Chunk 编号和 Step 编号。**Runner** 找到这个请求的状态，调用 **Pipeline** 执行模型计算。Pipeline 通过 **Cache** 读取前面 Chunk 的 Attention 历史，完成后把结果经 Runner 返回给 Stage。
+
+<LingBotFlow kind="roles" />
+
+### 3.2 下一步如何接着上一次计算？ {#m2-binding}
+
+假设请求 A 已生成前 9 帧，请求 B 刚提交。两者可以复用同一套模型权重，但 B 的第一帧不应该看到 A 的场景。Runner 为每个请求建立独立的 **Session**，用请求 ID 找回它。
+
+<LingBotFlow kind="step-binding" />
+
+| 需要恢复什么 | 用途 | 保留多久 |
 |---|---|---|
-| Step | Pipeline 更新 Latent，Runner 返回 `chunk_finished` | Stage 校验 Step 进度，未完成时继续调度 |
-| Chunk | Pipeline 完成 Clean KV Commit 和 Decode | Stage 输出一个 Chunk，保留后续计算需要的 Session |
-| Request | Stage 判断是否为最后一个 Chunk，或收到取消、异常 | Runner 清理 Session，释放模型状态与 KV |
+| 当前 Latent、Timestep | 继续上一次去噪 | 当前 Chunk |
+| 相机轨迹、文本条件 | 确定视角和画面内容 | 跨 Chunk 保留，按条件更新 |
+| Self-Attention 的 Key 和 Value（KV） | 让新 Chunk 读取已有场景 | 保留可见历史 |
+| VAE 时序特征 | 让解码器接着上一帧输出 | 跨 Chunk 保留到请求结束 |
 
-**实现进度**：nano 已实现 M2.1～M2.5 的组件与接口。图中虚线表示 M2.6 需要在 Runner 中接通的路径。Clean Forward 和 Streaming Decode 属于待接入的 LingBot-World Pipeline。
+**绑定**就是在执行一个 Step 前，让共享的 Pipeline 临时引用当前 Session 的 KV。Step 返回或抛出异常时解除引用。正常返回后，KV 仍由 Session 持有，下一步可以继续使用。
 
-### 3.2 M2.1 · KV 需要多少显存？ {#m2-spec}
+### 3.3 开始生成前，如何为历史预留显存？ {#m2-spec}
 
-`ARDiffusionKVCacheSpec` 描述每层 KV 的形状、精度与提交粒度。以 480 × 832、BF16、单卡完整权重为例：
+Pipeline 知道模型有多少层、每层有多少个 KV Head。Runner 知道请求需要生成多少个 Chunk。两者通过一份 **KV 规格**确定存储大小。以 480 × 832、BF16、单卡保留全部历史为例：
 
-```mermaid
-flowchart TB
-    R["480 × 832"] -->|VAE 空间压缩 8 倍| V["60 × 104"]
-    V -->|Patch 2 × 2| T["30 × 52 = 1,560 Tokens / Frame"]
-    T --> C["3 Latent Frames = 4,680 Tokens / Chunk"]
-    L["40 Layers · 40 KV Heads · Head Dim 128"] --> B["K + V · BF16 · 800 KiB / Token"]
-    B --> SIZE["3.57 GiB / Chunk"]
-    C --> SIZE
-    style SIZE fill:#fef3c7,color:#111
-```
-
-每个 Token 占用 `2 × 40 × 40 × 128 × 2 = 819,200` 字节。为 3 个 Chunk 预分配连续 KV 需要 **10.71 GiB**，另计模型权重、临时 Tensor、文本 KV 和 VAE 特征。
-
-### 3.3 M2.2～M2.3 · 四次 Probe 如何共享同一段历史？ {#m2-commit}
-
-`VideoKVCache` 规定读写语义，`DenseVideoKVCache` 用两块连续 Tensor 保存 K 和 V。每块 Tensor 的布局为 `[num_layers, capacity_tokens, num_kv_heads, head_dim]`。
-
-假设 Chunk 0 已提交，正在计算 Chunk 1。四次 Probe 都读取前 4,680 个 Token，当前 Chunk 的临时 KV 只参与本次 Attention。
-
-```mermaid
-flowchart TB
-    H["Chunk 0 · committed_tokens = 4,680"] -->|read 每层历史| P["Chunk 1 · Probe × 4"]
-    P --> CL["Clean Latent"]
-    CL --> F["Clean Forward · begin_chunk"]
-    F --> W["write_layer · 暂存到 Token 区间 4,680 至 9,359"]
-    W --> Q{"40 层全部写入成功？"}
-    Q -->|是| C["commit_chunk"]
-    Q -->|中途失败| D["discard_chunk"]
-    C --> A["可读历史 9,360 Tokens"]
-    D --> B["可读历史仍为 4,680 Tokens"]
-    style H fill:#dbeafe,color:#111
-    style C fill:#dcfce7,color:#111
-    style D fill:#fee2e2,color:#111
-```
-
-**Pipeline 决定何时写，Cache 决定何时可见。** `read(layer_idx)` 只返回该层的已提交前缀。即使第 20 层写入失败，前 19 层的 Pending KV 也不会进入历史。丢弃 Pending 后，执行失败的 Session 仍需清理。
-
-### 3.4 M2.4～M2.5 · 共享 Pipeline 如何隔离 Request？ {#m2-binding}
-
-Runner 按 `req_id` 查找 `ARDiffusionSession`。Session 保存跨 Step 的状态，Pipeline 只在执行当前 Step 时持有对应的 KV 引用。
-
-```mermaid
-flowchart TB
-    SE["ARDiffusionSession"] --> MS["model_state"]
-    SE --> KV["kv_state"]
-    SE --> EP["expected_position"]
-    MS --> M["Latent · Timestep · Camera"]
-    KV --> K["ARDiffusionKVState"]
-    EP --> E["校验 Chunk 与 Step 顺序"]
-    K --> C["Session 独立的 Cache"]
-    C --> T["committed_tokens"]
-    T --> F["committed_frames"]
-    F --> CH["committed_chunks"]
-    style KV fill:#fef3c7,color:#111
-```
-
-| 跨 Chunk 状态 | 保存位置 | 更新时机 |
+| 推导步骤 | 计算 | 结果 |
 |---|---|---|
-| Self-Attention KV | Session 的 KVState | Clean Forward 完整提交后 |
-| Cross-Attention KV（可选） | 模型状态 | 首次投影或文本条件变化时 |
-| Streaming VAE 特征 | 模型状态 | 每次时序解码后 |
+| 每个 Latent Frame 有多少 Token？ | VAE 空间压缩 8 倍，再按 2 × 2 划分 Patch | 30 × 52 = 1,560 |
+| 每个 Chunk 追加多少 Token？ | 3 × 1,560 | 4,680 |
+| 每个 Token 保存多少 KV？ | K 和 V × 40 层 × 40 个头 × 128 维 × 2 字节 | 800 KiB |
+| 33 帧需要多少历史空间？ | 3 个 Chunk × 4,680 × 800 KiB | 约 10.71 GiB |
 
-当历史有 9,360 个 Token 时，KVState 推导出 6 个 Latent Frame、2 个已提交 Chunk。Stage 可以继续推进下一次 Probe，直到下一次 Commit，历史长度保持不变。
+最简单的实现是分别为 K、V 分配连续 Tensor。**预留容量和可读历史是两个量**。即使已经为 14,040 个 Token 分配空间，请求刚开始时仍然只能读到 0 个历史 Token。
 
-`ARDiffusionKVCapability` 让 Pipeline 声明 Spec 和绑定入口。默认的 `bind_ar_diffusion_state` 校验 Session ID、拒绝重复绑定，并在正常返回或异常退出时清空临时引用。共享 Pipeline 当前只支持同步绑定。
+### 3.4 同一个 Chunk 算了五次，为什么历史只增长一次？ {#m2-commit}
 
-### 3.5 M2.6 · Runner 如何接通 KV 生命周期？ {#m2-runner}
+生成 Chunk 1 时，Chunk 0 已经留下 4,680 个 Token。前四次预测（Probe）反复修改同一个 Chunk 的 Latent。如果每次都追加 KV，下一次预测就会把同一时间段的旧版本当成过去的场景。
 
-以下是 [Runner 集成](./LingBot-World-integration#runner) 的目标时序。只对实现 KVCapability 的 Pipeline 启用这条路径。
+<LingBotFlow kind="history-boundary" />
 
-```mermaid
-sequenceDiagram
-    participant S as Stage
-    participant R as Runner
-    participant P as Pipeline
-    participant K as Session KV
-    S->>R: initialize_request
-    R->>P: initialize_state / 查询 Spec
-    R->>K: 分配 Dense Cache，保存 KVState
-    loop 每个 Step
-        S->>R: StepCommand
-        R->>P: 绑定当前 Session 的 KVState
-        P->>K: 读取已提交的历史
-        P->>P: Probe + Scheduler
-        opt Chunk 末步
-            P->>K: Clean Forward + Commit
-            P->>P: Streaming Decode
-        end
-        R->>P: 解除绑定
-        R-->>S: StepResult
-    end
-    S->>R: release_request
-    R->>P: close_session
-    R->>K: release
-```
+1. **读取历史**。四次 Probe 都读取 Chunk 0。每次预测产生的临时 KV 只供当次 Attention 使用。
+2. **暂存写入**。最后一次去噪更新完成后，用 Clean Latent 再执行一次前向（Clean Forward），逐层写入 Chunk 1 的 KV。
+3. **统一提交**。40 层全部成功后，Cache 将可读长度从 4,680 推进到 9,360。下一次 Attention 才能看到完整的 Chunk 1。
 
-- **正常完成**：每个 Step 退出时解绑。最后一个 Chunk 完成后释放 Cache。
-- **取消或异常**：清理已分配的资源。即使 `close_session` 抛出异常，也要释放 Cache。
-- **验收目标**：3 个 Chunk 共 12 次调度、12 次 Probe、3 次 Clean Forward、3 次 Commit。历史长度依次为 `0 → 4,680 → 9,360 → 14,040`。
+如果第 20 层写入失败，Cache 丢弃本次待提交的写入，可读长度仍为 4,680。这样每一层看到的历史都会结束在同一个 Chunk 边界。
+
+### 3.5 什么时候可以释放资源？ {#m2-runner}
+
+Runner 负责请求资源的完整生命周期。Stage 只需要通知 Runner 请求何时开始、何时结束。
+
+| 时机 | Runner 的处理 |
+|---|---|
+| 请求首次执行 | 创建 Session，根据模型规格和请求长度分配 KV |
+| 一个 Step 返回 | 解除 Pipeline 的临时绑定，保留 Session |
+| 一个 Chunk 输出 | 后续还有 Chunk 时，保留 KV 和 VAE 特征 |
+| 正常结束、取消或执行失败 | 关闭模型状态，释放 KV，移除 Session |
+
+**nano 实现进度**：单请求调度、Session、连续 KV 存储和绑定接口已实现。Runner 仍需接通 KV 的分配、绑定和释放，LingBot-World 的模型计算也待接入。具体接口见[接入设计与验收计划](./LingBot-World-integration#runner)。
 
 ### 3.6 动作在去噪过程中到达怎么办？
 
-同一个 Chunk 的预测和最终写回应使用一致的相机条件。框架需要区分“收到事件”和“应用事件”。选择不同到达时机，观察首个受影响的帧。
+如果用户在 Chunk 1 的第二次去噪时按下右转，框架先记录动作。Chunk 1 的四次预测和 Clean Forward 使用同一组相机条件。准备 Chunk 2 时再应用右转，因此最早改变的是第 22 帧（索引 21）。下图可以切换动作到达的时机。
 
 <WorldFigure kind="control" />
 
