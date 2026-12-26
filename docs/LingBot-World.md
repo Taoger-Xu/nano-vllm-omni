@@ -116,6 +116,10 @@ nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右
 
 ### 3.1 谁负责调度、计算与存储？ {#m2-runtime}
 
+<!--@include: ./LingBot-World-integration.md#runtime-roles-->
+
+#### M2.1～M2.6 的组件依赖
+
 ```mermaid
 flowchart TB
     S["CausalDiffusionStage"] -->|StepCommand| E["ARDiffusionEngine"]
