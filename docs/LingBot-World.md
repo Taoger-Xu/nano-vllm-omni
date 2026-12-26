@@ -80,13 +80,99 @@ $$
 
 ### 2.1 AR-Diffusion 推理机制
 
-请求指定首帧、Prompt、随机种子和 33 帧输出。外层循环推进 Chunk，内层循环更新当前 Latent。每个 Chunk 内的四次预测读取同一份已提交历史。
+#### 输入请求
+
+给定一张森林道路的首帧，生成 33 帧视频。相机先静止，再沿道路前进，最后向右转。为了看清每次动作何时生效，先把三个动作写进请求，下一节再看实时输入。
+
+下面是 nano 的**请求格式示意**。`LingBotWorldRequest` 和动作名称用于说明参数含义，尚未提供可运行的 API。
+
+```python
+request = LingBotWorldRequest(
+    image="forest.png",
+    prompt="A forest road surrounded by tall trees.",
+    height=480,
+    width=832,
+    num_frames=33,
+    num_inference_steps=4,
+    seed=42,
+    camera_actions=["static", "forward", "turn_right"],
+)
+```
+
+| 参数 | 在推理过程中的作用 |
+|---|---|
+| `image`、`prompt` | 提供初始场景和文本条件 |
+| `height`、`width` | 决定输出分辨率和每帧的 Token 数 |
+| `num_frames` | 决定外层循环需要生成多少个 Chunk |
+| `num_inference_steps` | 决定每个 Chunk 内的去噪次数 |
+| `seed` | 在请求开始时初始化随机数生成器，后续 Chunk 依次取样 |
+| `camera_actions` | 本例按 Chunk 依次提供静止、前进、右转三个动作 |
+
+#### 33 帧如何划分为 3 个 Chunk？
+
+因果 VAE 单独处理首帧，剩余 32 帧每 4 帧对应 1 个 Latent Frame。因此需要 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。每 3 个组成一个 Chunk，所有索引从 0 开始。
+
+<LingBotFlow kind="frame-plan" />
+
+#### 双层循环如何执行？
+
+**外层推进视频时间，内层更新同一段画面。** 外层每次准备 3 个新 Latent Frame 的噪声和相机条件。内层用 4 次预测逐步去噪，始终读取同一份已提交历史。去噪结束后，再用最终的 Clean Latent 执行一次 Clean Forward，提交历史并解码。
+
+下面的伪代码展开两个循环。`probe` 只读取历史，`clean_forward_and_commit` 合并了最后一次前向和逐层 KV 写入。条件切片、相机轨迹编码和 DMD 更新公式已省略。
+
+```python
+def generate(request):
+    text = text_encoder(request.prompt)
+    image = vae.encode(request.image)
+    rng = Generator(seed=request.seed)
+    history = create_kv_cache()
+    decoder = StreamingVAEDecoder()
+    schedule = dmd_schedule(request.num_inference_steps)
+
+    latent_frames = 1 + (request.num_frames - 1) // 4
+    num_chunks = latent_frames // 3  # 本例恰好整除
+
+    for chunk in range(num_chunks):  # 外层：沿视频时间推进
+        camera = prepare_camera(request.camera_actions[chunk])
+        cond = prepare_condition(text, image, camera, chunk)
+        latent = sample_noise(frames=3, generator=rng)
+
+        for step in schedule:  # 内层：对同一个 Chunk 去噪 4 次
+            prediction = probe(latent, step.timestep, cond, history)
+            latent = dmd_update(latent, prediction, step, rng)
+
+        clean_forward_and_commit(latent, timestep=0, cond=cond, history=history)
+        yield decoder.decode(latent)
+```
+
+#### 跟踪一次输出
+
+第一次执行到 `yield` 时，用户收到帧 0–8。恢复执行后，外层循环进入 Chunk 1，取出前进动作并采样新噪声。此时 History KV 和解码器仍保留 Chunk 0 的状态。
 
 <LingBotFlow kind="ar" />
 
+本例每个 Chunk 追加 4,680 个 Token。下表按完整保留历史、每个 Chunk 单独执行 Clean Forward 的路径统计。
+
+| Chunk | 动作 | Probe | Clean Forward | 提交后历史 Token 数 | 输出帧索引 |
+|---|---|---:|---:|---:|---|
+| 0 | 静止 | 4 | 1 | 4,680 | 0–8 |
+| 1 | 前进 | 4 | 1 | 9,360 | 9–20 |
+| 2 | 右转 | 4 | 1 | 14,040 | 21–32 |
+
+整个请求共 **12 次去噪、15 次 DiT 前向、3 次 KV 提交、3 次流式解码**。第 5 次前向与当前 Chunk 的第 4 次去噪在同一次调度内完成。
+
+#### 如何把双层循环交给推理框架？
+
+上面的生成器在每个 Chunk 末尾交付结果。若要在两次去噪之间检查取消信号，框架还需要在每个 Step 后拿回控制权。为此，nano 把循环中的位置和计算状态分别保存起来。
+
+<LingBotFlow kind="loop-runtime" />
+
+例如，Chunk 1 的第二次去噪完成后，Stage 记住下一步是 `(chunk_idx=1, step_in_chunk=2)`。Runner 保留更新后的 Latent，Cache 里仍只有 Chunk 0 的历史。下一次调度直接执行第三次去噪。
+
+
 ### 2.2 从提交到最后一帧
 
-nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右转指令，Chunk 2 才应用。前 2 个 Chunk 输出后保留请求，最后一个 Chunk 返回时释放状态。
+现在把请求中预设的右转改为实时输入。nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右转指令，Chunk 2 才应用。前 2 个 Chunk 输出后保留请求，最后一个 Chunk 返回时释放状态。
 
 <WorldSequence />
 
@@ -100,13 +186,6 @@ nano 计划在每个 Chunk 开始时锁定条件。Chunk 1 去噪期间收到右
 ### 单步演示 {#demo}
 
 <WorldFigure kind="demo" />
-
-| 执行范围 | Latent Frame索引 | 输出帧数 | DiT 前向次数 |
-|---|---|---:|---:|
-| Chunk 0 | 0–2 | 1 + 2 × 4 = 9 | 4 + 1 |
-| Chunk 1 | 3–5 | 3 × 4 = 12 | 4 + 1 |
-| Chunk 2 | 6–8 | 3 × 4 = 12 | 4 + 1 |
-| 合计 | 0–8 | 33 | 15 |
 
 因果 VAE 首次解码单独处理首帧，后续每个 Latent Frame 还原 4 帧。解码器跨 Chunk 保留时间卷积特征，避免每个 Chunk 都重复首帧初始化。演示只模拟执行顺序，未加载权重。
 

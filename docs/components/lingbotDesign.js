@@ -10,6 +10,33 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const trio = [112, 330, 548]
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
+    case 'frame-plan':
+      node(330,26,288,'33 帧 → 9 个 Latent Frame','main')
+      fork(330,46,trio,84)
+      for (const [i,x] of trio.entries()) {
+        group(x-103,84,206,160,'Chunk '+i+' · '+['静止','前进','右转'][i])
+        node(x,144,180,'Latent Frame '+(3*i)+'–'+(3*i+2),'main')
+        wire('M'+x+' 164 V190')
+        node(x,210,180,['帧 0–8 · 9 帧','帧 9–20 · 12 帧','帧 21–32 · 12 帧'][i])
+      }
+      return [250,'Chunk 0 解码得到 1 + 2 × 4 = 9 帧。后续每个 Chunk 解码得到 3 × 4 = 12 帧。']
+    case 'loop-runtime':
+      label(155,22,'双层循环中的操作','input')
+      label(500,22,'框架职责','input')
+      for (const [i,[operation,owner,task]] of [
+        ['推进 Chunk 和 Step','Stage','记录下一次执行位置'],
+        ['保存 Latent 和解码状态','Session','按请求隔离计算状态'],
+        ['恢复状态，执行一步','Runner','选择 Session 并调用模型'],
+        ['预测、更新与解码','Pipeline','组织 DiT、DMD 和 VAE'],
+        ['读取与提交历史','VideoKVCache','限定可读的 KV 范围'],
+        ['yield 已解码帧','Streaming Output','逐个 Chunk 返回结果'],
+      ].entries()) {
+        const y=62+i*62
+        node(155,y,282,operation)
+        wire('M296 '+y+' H354')
+        node(500,y,292,owner+'|'+task,i===1||i===4?'cache':'main',50)
+      }
+      return [405,'Stage 跟踪两个循环的进度，Runner 每次只执行其中一步。已提交的历史跨 Step 和 Chunk 保留。']
     case 'dispatch':
       node(330,28,240,'CausalDiffusionStage','main')
       fork(330,48,trio,82)
