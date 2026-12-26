@@ -106,6 +106,25 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
         })
       }
       return [310,'首个 Chunk 调用 prepare_encode，后续调用 prepare_next_chunk。仅在最后一步调用 post_decode，提交历史并解码。']
+    case 'chunk-capacity':
+      node(330,26,296,'请求 · num_frames = 33','input')
+      node(330,92,330,'模型适配层 · 9 个 Latent Frame ÷ 3','main')
+      node(330,166,344,'StagePayload.metadata|num_chunks = 3','main',56)
+      wire('M330 46 V72')
+      wire('M330 112 V138')
+      wire('M330 194 V214 H164 V234')
+      wire('M306 254 H354','main')
+      node(164,254,284,'Stage · 入队时保存参数和进度','main')
+      node(496,254,284,'Engine · 首次执行时转交请求')
+      node(164,328,284,'请求结束条件|chunk_idx + 1 == 3','plain',56)
+      wire('M164 274 V300')
+      node(496,328,284,'Runner · 初始化 Session|读取 num_chunks','main',56)
+      wire('M496 274 V300')
+      node(164,415,284,'Pipeline 提供 KV 规格|tokens_per_chunk = 4,680','cache',56)
+      node(496,415,284,'Dense Cache 容量|3 × 4,680 = 14,040 Tokens','cache',56)
+      wire('M496 356 V387','cache')
+      wire('M306 415 H354','cache')
+      return [456,'同一个目标长度有两个用途。Stage 据此决定何时停止，Runner 结合每个 Chunk 的 Token 数预留存储。']
     case 'cache-tree':
       column(330,26,246,['ARDiffusionSession','ARDiffusionKVState','VideoKVCache Protocol'])
       wire('M330 170 V218','cache')

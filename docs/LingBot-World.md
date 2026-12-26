@@ -25,7 +25,7 @@ LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本�
 | Fast：四步 DMD 采样 | 每个 Chunk 执行四次预测，仅提交一次历史 KV，单独测量写回成本 |
 | 上游提供离线和实时两条路径 | 先用固定轨迹对齐数值，再用同一组动作验证运行时更新 |
 
-本文对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。以下参数限定于该版本的标准写回路径。
+本文对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。本文采用标准写回路径，每个 Chunk 的四次预测之后另做一次 Clean Forward。除非特别说明，示例中帧、Chunk 和 Step 的索引从 0 开始，“第几次调度”从 1 开始计数。
 
 ### 1.1 整体架构 {#chunk-loops}
 
@@ -46,7 +46,7 @@ LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本�
 
 ### 1.2 单层 Transformer Block
 
-以 480 × 832 视频为例，VAE 压缩后的空间尺寸为 60 × 104。按 `1 × 2 × 2` 进行 Patch Embedding 后，每个 Chunk 有 $3\times30\times52=4680$ 个 Token，每个 Token 的隐藏维度为 $40\times128=5120$。
+以 480 × 832 视频为例，VAE 压缩后的空间尺寸为 60 × 104。按 `1 × 2 × 2` 进行 Patch Embedding 后，每个 Chunk 有 $3\times30\times52=4680$ 个 Token，Transformer 将每个 Token 投影到 5120 维。自注意力将这 5120 维拆成 40 个头，每头 128 维。这里的头数和模型的 40 层深度是两个独立参数。
 
 <LingBotFlow kind="block" />
 
@@ -64,7 +64,7 @@ $$
 Y_1 = \operatorname{Attention}(Q_1, [K_0; K_1], [V_0; V_1]).
 $$
 
-拼接只增加可查询的历史长度。输出仍对应当前 Chunk 的 4680 个位置。同一 Chunk 内的 Token 相互可见，不同 Chunk 之间遵循因果顺序。
+方括号表示沿 Token 维度合并可见的 K、V，具体后端可以直接读取缓存。Chunk 1 的每个头有 4,680 个 Query，可访问 9,360 个 Key。输出行数由 Query 决定，仍为 4,680。同一 Chunk 内的 Token 相互可见，不同 Chunk 之间遵循因果顺序。
 
 <WorldFigure kind="mask" />
 
@@ -105,12 +105,12 @@ request = LingBotWorldRequest(
 | `height`、`width` | 决定输出分辨率和每帧的 Token 数 |
 | `num_frames` | 决定外层循环需要生成多少个 Chunk |
 | `num_inference_steps` | 决定每个 Chunk 内的去噪次数 |
-| `seed` | 在请求开始时初始化随机数生成器，后续 Chunk 依次取样 |
+| `seed` | 初始化随机数生成器，整段初始噪声和 DMD 重加噪依次使用它 |
 | `camera_actions` | 本例按 Chunk 依次提供静止、前进、右转三个动作 |
 
 #### Offline Replay · 离线动作回放 {#offline-replay}
 
-本例在提交请求时就确定了全部相机动作。每个 Chunk 开始时，外层循环按索引读取 `request.camera_actions[chunk]`。例如，Chunk 2 的右转来自列表中的第三项。
+本例在提交请求时就确定了全部相机动作。每个 Chunk 开始时，外层循环按索引读取 `request.camera_actions[chunk]`。例如，Chunk 2 的右转来自列表中的第三项。这里用动作名简写相机轨迹。上游 [Pipeline](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py) 用 `camera_action_script` 表示整段动作脚本，`camera_actions` 表示单个 Chunk 的按键状态。
 
 <LingBotFlow kind="offline-replay" />
 
@@ -118,13 +118,13 @@ request = LingBotWorldRequest(
 
 #### 33 帧如何划分为 3 个 Chunk？
 
-因果 VAE 单独处理首帧，剩余 32 帧每 4 帧对应 1 个 Latent Frame。因此需要 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。每 3 个组成一个 Chunk，所有索引从 0 开始。
+因果 VAE 单独处理首帧，剩余 32 帧每 4 帧对应 1 个 Latent Frame。因此需要 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。每 3 个组成一个 Chunk，所以请求需要 3 个 Chunk。这个版本要求输出帧数减 1 后能被 4 整除，换算出的 Latent Frame 数还要能被 3 整除。不满足条件时上游会拒绝请求，直接向下取整会丢帧。
 
 <LingBotFlow kind="frame-plan" />
 
 #### 双层循环如何执行？
 
-**外层推进视频时间，内层更新同一段画面。** 外层每次准备 3 个新 Latent Frame 的噪声和相机条件。内层用 4 次预测逐步去噪，始终读取同一份已提交历史。去噪结束后，再用最终的 Clean Latent 执行一次 Clean Forward，提交历史并解码。
+**外层推进视频时间，内层更新同一段画面。** 对于给定总长度的请求，Pipeline 先生成整段初始噪声。外层每次取出连续 3 个 Latent Frame 的噪声，并准备对应的相机条件。内层用 4 次预测逐步去噪，始终读取同一份已提交历史。去噪结束后，再用最终的 Clean Latent 执行一次 Clean Forward，提交历史并解码。
 
 下面的伪代码展开两个循环。`probe` 只读取历史，`clean_forward_and_commit` 合并了最后一次前向和逐层 KV 写入。条件切片、相机轨迹编码和 DMD 更新公式已省略。
 
@@ -133,17 +133,20 @@ def generate(request):
     text = text_encoder(request.prompt)
     image = vae.encode(request.image)
     rng = Generator(seed=request.seed)
-    history = create_kv_cache()
     decoder = StreamingVAEDecoder()
     schedule = dmd_schedule(request.num_inference_steps)
 
+    validate_frame_count(request.num_frames)
     latent_frames = 1 + (request.num_frames - 1) // 4
-    num_chunks = latent_frames // 3  # 本例恰好整除
+    num_chunks = latent_frames // 3
+    history = create_kv_cache(num_chunks)
+    noise = sample_noise(frames=latent_frames, generator=rng)
 
     for chunk in range(num_chunks):  # 外层：沿视频时间推进
         camera = prepare_camera(request.camera_actions[chunk])
         cond = prepare_condition(text, image, camera, chunk)
-        latent = sample_noise(frames=3, generator=rng)
+        start = 3 * chunk
+        latent = noise[:, :, start:start + 3]  # [B, C, T, H, W]，沿时间维切片
 
         for step in schedule:  # 内层：对同一个 Chunk 去噪 4 次
             prediction = probe(latent, step.timestep, cond, history)
@@ -155,7 +158,7 @@ def generate(request):
 
 #### 跟踪一次输出
 
-第一次执行到 `yield` 时，用户收到帧 0–8。恢复执行后，外层循环进入 Chunk 1，取出前进动作并采样新噪声。此时 History KV 和解码器仍保留 Chunk 0 的状态。
+第一次执行到 `yield` 时，用户收到帧 0–8。恢复执行后，外层循环进入 Chunk 1，取出前进动作和索引 3–5 的初始噪声。此时 History KV 和解码器仍保留 Chunk 0 的状态。
 
 <LingBotFlow kind="ar" />
 
@@ -167,7 +170,7 @@ def generate(request):
 | 1 | 前进 | 4 | 1 | 9,360 | 9–20 |
 | 2 | 右转 | 4 | 1 | 14,040 | 21–32 |
 
-整个请求共 **12 次去噪、15 次 DiT 前向、3 次 KV 提交、3 次流式解码**。第 5 次前向与当前 Chunk 的第 4 次去噪在同一次调度内完成。
+整个请求共 **12 次去噪、15 次 DiT 前向、3 次 KV 提交、3 次流式解码**。每个 Chunk 的前 3 次调度各执行一次 Probe。第 4 次调度先执行最后一次 Probe 和 DMD 更新，再执行 Clean Forward，所以 4 次调度共有 5 次 DiT 前向。
 
 #### 如何把双层循环交给推理框架？
 
@@ -175,7 +178,7 @@ def generate(request):
 
 <LingBotFlow kind="loop-runtime" />
 
-例如，Chunk 1 的第二次去噪完成后，Stage 记住下一步是 `(chunk_idx=1, step_in_chunk=2)`。Runner 保留更新后的 Latent，Cache 里仍只有 Chunk 0 的历史。下一次调度直接执行第三次去噪。
+例如，Chunk 1 的第二次去噪完成后，Stage 记住下一步是 `(chunk_idx=1, step_in_chunk=2)`。Runner 通过 Session 的模型状态保留更新后的 Latent，Cache 里仍只有 Chunk 0 的历史。下一次调度直接执行第三次去噪。
 
 
 ### 2.2 从提交到最后一帧
@@ -199,13 +202,13 @@ def generate(request):
 
 ## 3. 推理框架需要解决的问题
 
-第 4 次调度完成去噪、历史提交和解码，用户收到了前 9 帧。此时还差 24 帧。**下一步该从哪里继续？** 模型已经算出了当前 Chunk，框架还要记住生成进度、保留场景历史，并决定下一条相机指令何时生效。
+按上面的 33 帧示例，第 4 次调度完成去噪、历史提交和解码，用户收到前 9 帧。此时还差 24 帧。**下一步该从哪里继续？** 模型已经算出了当前 Chunk，框架还要记住生成进度、保留场景历史，并决定下一条相机指令何时生效。
 
 以下按 nano 的目标架构说明各组件如何协作。开发中的 Runner 已接通 KV 分配、逐步绑定和释放。LingBot-World 的模型计算仍待接入。
 
 ### 3.1 如何一边生成，一边交付？ {#m2-runtime}
 
-在 Omni 中，**Stage 是框架可以调度的执行单元**。LingBot-World 的多个 Chunk 可以由同一个 Stage 连续生成。每次调度推进一个去噪 Step，Stage 根据返回结果做三个决定。
+在 Omni 中，**Stage 是框架可以调度的执行单元**。LingBot-World 的多个 Chunk 可以由同一个 Stage 连续生成。Orchestrator 每轮调用一次有待处理请求的 Stage。Stage 每次推进一个去噪 Step，收到 Runner 的结果后，按下表决定下一步。
 
 <LingBotFlow kind="request-progress" />
 
@@ -215,7 +218,7 @@ def generate(request):
 | 当前 Chunk 完成，后面还有 Chunk | 交付已解码帧，切换到下一个 Chunk，从 Step 0 开始 |
 | 最后一个 Chunk 完成 | 标记请求结束，释放资源，交付最后一批帧 |
 
-这里要分开记录 **Chunk 完成**和**请求完成**。如果只用一个结束信号，第 9 帧输出时就可能把生成后续 24 帧所需的历史一起释放。
+Runner 在解码后返回 `chunk_finished=True`。Stage 用 `chunk_idx + 1 == num_chunks` 判断请求是否结束。例如第一次输出时，`0 + 1 < 3`，因此用户能收到前 9 帧，输出上的 `finished` 仍为 `False`。
 
 #### 一次调度由谁完成？
 
@@ -225,7 +228,7 @@ Stage 发出请求 ID、Chunk 编号和 Step 编号。**Runner** 找到这个请
 
 #### Stage 如何把一步计算交给 Runner？
 
-第 5 次调度准备生成 Chunk 1。Stage 从请求进度中取出 `(A, 1, 0)`，表示请求 A、Chunk 1、Step 0。Engine 将命令交给执行后端。nano 单卡路径由 Runner 直接实现 Executor 接口。
+以请求 A 为例。第 5 次调度准备生成 Chunk 1。Stage 从请求进度中取出 `(A, 1, 0)`，表示请求 A、Chunk 1、Step 0。Engine 将命令交给执行后端。nano 单卡路径由 Runner 直接实现 Executor 接口。
 
 <LingBotFlow kind="dispatch" />
 
@@ -233,7 +236,7 @@ Stage 发出请求 ID、Chunk 编号和 Step 编号。**Runner** 找到这个请
 
 #### 为什么把执行后端单独抽象出来？
 
-Stage 只关心一步计算何时完成。把后端操作固定下来，以后将计算分发到多个设备时，Stage 仍能发送相同的命令、读取相同的结果。
+Stage 需要知道这一步是否完成了当前 Chunk，以及有没有可交付的输出。把后端操作固定下来，以后将计算分发到多个设备时，Stage 仍能发送相同的命令、读取相同的结果。
 
 <LingBotFlow kind="executor-api" />
 
@@ -266,7 +269,7 @@ Stage 只关心一步计算何时完成。把后端操作固定下来，以后�
 
 #### 一次 Step 中，绑定何时生效、何时解除？
 
-Runner 用 Python 的 `with` 限定绑定范围。下面的伪代码省略了命令校验和异常清理。
+Runner 用 Python 的 `with` 限定绑定范围。对声明了 KV 能力的 Pipeline，Runner 在校验命令顺序后进入下方的绑定范围。未声明这一能力时，Runner 跳过绑定，照常执行模型。
 
 ```python
 session = sessions[command.req_id]
@@ -290,11 +293,36 @@ Runner 只安排调用时机。Pipeline 实现条件编码、去噪、采样更�
 
 <LingBotFlow kind="pipeline-steps" />
 
-以第 5 次调度为例，Pipeline 先准备 Chunk 1 的相机条件和噪声，再执行一次预测并更新 Latent。第 6 次调度直接从更新后的 Latent 继续，重复准备噪声会丢失上一步的结果。
+以第 5 次调度为例，Pipeline 先准备 Chunk 1 的相机条件并取出对应的初始噪声切片，再执行一次预测并更新 Latent。第 6 次调度直接从更新后的 Latent 继续，重复准备噪声会丢失上一步的结果。
 
 ### 3.3 开始生成前，如何为历史预留显存？ {#m2-spec}
 
-Pipeline 知道模型有多少层、每层有多少个 KV Head。Runner 知道请求需要生成多少个 Chunk。两者通过一份 **KV 规格**确定存储大小。以 480 × 832、BF16、单卡保留全部历史为例：
+**每个 Chunk 的 KV 占多少空间，由模型结构和视频尺寸决定。总共预留几个 Chunk，由请求长度决定。** Runner 在初始化 Session 时才把这两项合起来。
+
+#### Runner 从哪里获得 Chunk 数量？
+
+用户提交的是 `num_frames=33`。按 nano 的接入设计，LingBot-World 适配层负责校验帧数，按[第 2.1 节](#_2-1-ar-diffusion-推理机制)的 VAE 和 Chunk 规则换算出 `num_chunks=3`，再把它和每个 Chunk 的去噪步数写入 `StagePayload.metadata`。这一步模型适配仍待实现。下面只展示与调度有关的字段。
+
+```python
+metadata = {
+    PayloadMetaKeys.NUM_CHUNKS: 3,           # 请求总长度，单位为 Chunk
+    PayloadMetaKeys.NUM_INFERENCE_STEPS: 4,  # 每个 Chunk 的去噪次数
+}
+```
+
+<LingBotFlow kind="chunk-capacity" />
+
+| 时机 | 谁读取什么 | 用于什么 |
+|---|---|---|
+| 请求入队 | Stage 从 Metadata 读取 `num_chunks=3` 和 `num_inference_steps=4` | 确认两者均为正整数。前者用于判断请求是否结束，后者用于核对 Chunk 是否按预期完成 |
+| 请求首次执行 | Stage 将保留了这些字段的 Payload 经 Engine 交给 Runner | Runner 从同一份请求参数读取 `num_chunks`，计算连续 KV 的容量 |
+| 每次执行 Step | Runner 从命令读取请求 ID 和当前两个索引 | 查找 Session、校验顺序，复用已分配的 Cache |
+
+通用 Stage 在缺少 `num_chunks` 时默认生成 **1 个 Chunk**。即使请求另有 `num_frames=33`，Stage 和 Runner 也不会自动换算出 3。动作列表的长度同样不参与调度计算。
+
+#### 每个 Chunk 的规格从哪里来？
+
+在当前固定分辨率方案中，Runner 初始化时先检查 Pipeline 是否支持 KV 管理。若支持，Runner 调用 Pipeline 的 `ar_diffusion_kv_cache_spec()`。Pipeline 根据 Transformer 配置、VAE 压缩倍率和 Patch 尺寸构造 `ARDiffusionKVCacheSpec`。多个请求可共享这份规格，各自的 K、V Tensor 单独分配。下面按 480 × 832、BF16、单卡保留全部历史计算。
 
 <LingBotFlow kind="spec-fields" />
 
@@ -305,7 +333,11 @@ Pipeline 知道模型有多少层、每层有多少个 KV Head。Runner 知道�
 | 每个 Token 保存多少 KV？ | K 和 V × 40 层 × 40 个头 × 128 维 × 2 字节 | 800 KiB |
 | 33 帧需要多少历史空间？ | 3 个 Chunk × 4,680 × 800 KiB | 约 10.71 GiB |
 
-最简单的实现是分别为 K、V 分配连续 Tensor。**预留容量和可读历史是两个量**。即使已经为 14,040 个 Token 分配空间，请求刚开始时仍然只能读到 0 个历史 Token。
+Runner 将 `capacity_tokens = num_chunks × spec.tokens_per_chunk`、Spec 和设备传给 `DenseVideoKVCache`。Cache 分别为 K、V 分配形状为 `[40, 14040, 40, 128]` 的 Tensor，四个维度依次是层数、Token 容量、KV Head 数和每头维度。
+
+**预留容量和可读历史是两个量**。初始化时已预留 14,040 个 Token 的空间，但 `committed_tokens` 仍为 0。
+
+**实时输入也可以有固定长度。** 按实时控制方案，用户在这 33 帧生成期间改变视角时，预留容量保持不变。若要一直生成到用户主动停止，还需调整[存储策略](#_3-7-长请求怎样控制显存)和 Stage 的结束条件。
 
 #### 规格、状态和存储如何连接？
 
@@ -326,14 +358,14 @@ Session 通过 KV State 访问 Cache。模型使用统一的读写接口（Proto
 <LingBotFlow kind="history-boundary" />
 
 1. **读取历史**。四次 Probe 都用 `read` 读取 Chunk 0。每次预测产生的临时 KV 只供当次 Attention 使用。
-2. **暂存写入**。最后一次去噪更新完成后，用 Clean Latent 再执行一次前向（Clean Forward），用 `begin_chunk` 开始一次写入，再用 `write_layer` 逐层暂存 Chunk 1 的 KV。
+2. **暂存写入**。最后一次去噪更新完成后，Pipeline 调用 `begin_chunk` 开启写入。在 Clean Forward 中，各层根据 Clean Latent 计算 KV，并通过 `write_layer` 暂存到 Chunk 1 的位置。
 3. **统一提交**。40 层全部成功后，`commit_chunk` 将可读长度从 4,680 推进到 9,360。下一次 Attention 才能看到完整的 Chunk 1。
 
 如果第 20 层写入失败，调用方用 `discard_chunk` 丢弃本次待提交的写入，可读长度仍为 4,680。这样每一层看到的历史都会结束在同一个 Chunk 边界。
 
 ### 3.5 什么时候可以释放资源？ {#m2-runner}
 
-第 4 次调度结束时，Runner 解除临时绑定，Session 继续保存 KV 和 VAE 特征。第 12 次调度结束时，后续已无 Chunk 需要这些状态，Runner 才能清理整个 Session。
+第 4 次调度结束时，Runner 解除临时绑定，Session 继续保存 KV 和 VAE 特征。第 12 次调度时，Stage 收到最后一个 Chunk 的结果，先构造输出，再经 Engine 通知 Runner 释放 Session，最后把输出返回给 Orchestrator。
 
 <LingBotFlow kind="release-paths" />
 
@@ -343,17 +375,17 @@ Session 通过 KV State 访问 Cache。模型使用统一的读写接口（Proto
 
 ### 3.6 动作在去噪过程中到达怎么办？
 
-如果用户在 Chunk 1 的第二次去噪时按下右转，框架先记录动作。Chunk 1 的四次预测和 Clean Forward 使用同一组相机条件。准备 Chunk 2 时再应用右转，因此最早改变的是第 22 帧（索引 21）。下图可以切换动作到达的时机。
+按 nano 的实时控制设计，如果用户在 Chunk 1 的第二次去噪时按下右转，请求入口先把事件按请求 ID 暂存。Chunk 1 的四次预测和 Clean Forward 使用同一组相机条件。准备 Chunk 2 时再应用右转，因此最早改变的是第 22 帧（索引 21）。下图可以切换动作到达的时机。
 
 <LingBotFlow kind="action-path" />
 
 <WorldFigure kind="control" />
 
-速度指令通常保留最新值，位姿增量需要按顺序合成。即使生成速度达到 24 FPS，每个后续 Chunk 仍覆盖 500 ms 的播放时间。等待 Chunk 边界和播放器缓冲都可能增加动作响应延迟。
+速度指令通常保留最新值，位姿增量需要按顺序合成。按 24 FPS 播放时，后续每个 Chunk 的 12 帧对应 500 ms 播放时长。实际计算耗时取决于设备和模型。等待 Chunk 边界和播放器缓冲都可能增加动作响应延迟。
 
 ### 3.7 长请求怎样控制显存？
 
-当前 Dense Cache 容量固定，空间不足时拒绝开启下一个 Chunk。以下是后续扩展方案。
+当前 Dense Cache 在初始化时一次性分配全部容量。每次开启写入时，Cache 检查剩余空间能否容纳一个完整 Chunk。容量不足会报错。后续可以按以下两个维度扩展。
 
 **窗口决定哪些历史可见，页表决定它们存在哪里。** Attention Sink 固定保留早期位置，滑动窗口保留近期位置。实际窗口大小和相机历史检索策略取决于模型配置。
 
@@ -367,7 +399,7 @@ $$
 M_{KV} = 2 L F P H D b.
 $$
 
-系数 2 来自 K 和 V。分辨率增大时，每帧的 Patch 数 $P$ 增加。延长历史时，$F$ 增加。分页能减少按最大长度预留的浪费，无法降低这些有效数据本身的大小。
+系数 2 来自 K 和 V。分辨率增大时，每帧的 Patch 数 $P$ 增加。延长历史时，$F$ 增加。按需分页可以推迟分配，但保留全部历史时，占用仍随生成长度增长。要限制长期显存占用，还需决定哪些历史可淘汰，并在页池耗尽时执行回收或停止生成。
 
 显存预算还要另计临时空间、文本 KV、相机历史、VAE 特征与物理页取整开销。排查显存增长时，应分别记录已生成的总帧数和仍驻留在缓存中的帧数。
 
@@ -375,12 +407,12 @@ $$
 
 ### 4.1 从 User Request 到 Video Chunk {#nano-runtime}
 
-下图展示 M2.6 与模型适配完成后的目标架构。
+下图展示模型接入后的目标架构。上半部分负责通用调度和资源管理，下半部分负责 LingBot-World 的模型计算。
 
 <LingBotFlow kind="runtime" />
 
 - **调度** · `LingBotWorldEngine` 装配模型并提交请求。Orchestrator 推进 Stage，Stage 维护 Chunk 编号和去噪进度。
-- **执行** · `ARDiffusionEngine` 通过 [Executor 契约](./LingBot-World-integration#executor) 调用后端。单卡首版可由 Runner 直接承担 LocalExecutor 的职责。`ARDiffusionModelRunner` 根据 `ARDiffusionKVCacheSpec` 分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
+- **执行** · `ARDiffusionEngine` 通过 [Executor 契约](./LingBot-World-integration#executor) 调用后端。单卡路径直接用 Runner 实现 Executor 接口。Runner 根据请求的目标 Chunk 数和模型的 KV 规格分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
 - **计算** · `LingBotDMDBlockRunner` 调用 Transformer 与 Scheduler，完成采样和 Clean KV Commit。`WanStreamingDecoder` 保留时序状态并输出 Video Chunk。
 
 ### 4.2 Pipeline 的复用边界
@@ -391,8 +423,8 @@ $$
 
 | 抽象 | 解决的问题 | 以 Chunk 1 为例 |
 |---|---|---|
-| `Orchestrator` | 哪个请求可以推进，输出交给谁 | 路由动作，转发未结束的视频输出 |
-| `CausalDiffusionStage` | 该继续去噪、交付一个 Chunk 还是结束请求 | 第四次更新后触发写回和解码 |
+| `Orchestrator` | 哪些 Stage 有待处理请求，输出交给谁 | 调用 Stage，将最终输出阶段返回的帧封装为 `OmniOutput` |
+| `CausalDiffusionStage` | 该继续去噪、交付一个 Chunk 还是结束请求 | 收到 Runner 解码后的结果，交付帧 9–20，并将进度切到 Chunk 2 |
 | `CausalDiffusionRequestState` | 两次调度之间保留什么进度 | `chunk_idx=1`，`step_in_chunk=2` 表示 Chunk 1 已完成两步 |
 | `VideoKVCache` | 哪些历史能被后续计算读取 | 四次预测都读取 Chunk 0 的 KV |
 | `LingBotWorldPipeline` | 模型怎样计算 | 把位姿转为射线特征，执行 DMD 采样并解码 |
@@ -401,18 +433,19 @@ $$
 
 仓库现有的 [DiffusionTransformerProtocol](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/stages/diffusion_stage.py) 约定一次主干前向。普通扩散请求完成整轮去噪后就能结束。视频世界模型每轮完成后还要提交历史、输出部分结果，并继续处理下一个 Chunk。
 
-如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Runner 通过以下六个方法推进模型。
+如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Runner 通过以下七个方法管理模型状态并推进计算。
 
-| nano 拟议方法 | 调用边界 | LingBot-World 的实现职责 |
+| nano Pipeline 接口 | 调用边界 | LingBot-World 的实现职责 |
 |---|---|---|
-| `prepare_encode` | 一个请求一次 | 编码文本和图像，准备 Chunk 0 |
+| `initialize_state` | 请求首次执行时 | 根据 Payload 创建独立的模型状态，交给 Runner 存入 Session |
+| `prepare_encode` | 首个 Chunk 的 Step 0 | 编码文本和图像，准备 Chunk 0 |
 | `prepare_next_chunk` | 每个后续 Chunk 一次 | 读取最新相机条件，选取当前噪声切片 |
 | `denoise_step` | 每次预测 | 调用 DiT，读取已提交历史 |
-| `step_scheduler` | 每次预测后 | 更新 Latent，递增 Chunk 内进度 |
+| `step_scheduler` | 每次预测后 | 更新 Latent，向 Runner 返回本轮去噪是否完成 |
 | `post_decode` | 当前 Chunk 去噪完成 | 提交干净 KV，推进流式 VAE 并返回视频 |
 | `close_session` | 结束、取消或异常 | 清理模型侧状态，Runner 回收缓存资源 |
 
-以 Chunk 1 的第二次预测为例，Stage 从请求状态读到 `chunk_idx=1`、`step_in_chunk=1`，将请求交给 Runner。Runner 绑定 KV 后调用 `pipeline.denoise_step(state)`。具体 Pipeline 取出相机条件、当前 Latent 和已提交 KV，完成一次 DiT 前向。随后 `step_scheduler` 把 Chunk 内进度推进到 2。此时没有视频输出，也不增加持久历史长度。
+以 Chunk 1 的第二次预测为例，Stage 从请求状态读到 `chunk_idx=1`、`step_in_chunk=1`，将请求交给 Runner。Runner 绑定 KV 后调用 `pipeline.denoise_step(state)`。具体 Pipeline 取出相机条件、当前 Latent 和已提交 KV，完成一次 DiT 前向。在 nano 中，`step_scheduler` 更新 Latent 并返回 `False`。Runner 记录下一条合法命令的位置 `(1, 2)`，Stage 收到未完成信号后将自己的 `step_in_chunk` 推进到 2。此时没有视频输出，也不增加持久历史长度。
 
 ## 5. vLLM-Omni 的特性
 
@@ -429,6 +462,8 @@ LingBot-World 的自回归单位是 Chunk。扩散路径已经负责下一个 Ch
 模型通过 `ARDiffusionKVCacheSpec` 声明层数、KV 头数、每帧 Token 数、提交粒度、窗口和临时空间需求。Runner 管理物理页，只在执行期间向 Pipeline 绑定 KV 视图。[缓存契约](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/ar_diffusion_pipeline_capability.md) · [分页后端](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/docs/design/feature/ar_diffusion_kv_backends.md)
 
 ### 离线回放与实时控制
+
+下表列出上游的三种使用方式。离线回放以轨迹文件为例，文件中的 F 是相机轨迹的帧数。第 2 节的动作名称只用于演示。
 
 | 模式 | 请求边界 | 控制输入 |
 |---|---|---|
@@ -479,35 +514,38 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 
 | vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
 |---|---|
-| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 保留轻量 Engine 选择后端，Runner 管理执行和 KV |
+| `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 构造 Engine 时传入 Executor，单卡由 Runner 负责执行和 KV 管理 |
 | `SupportsARDiffusionPipeline` 与分步执行接口 | 用 `ARDiffusionPipelineProtocol` 定义计算接口，用 `ARDiffusionKVCapability` 声明规格与[绑定入口](#kv-binding-scope) |
 | `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
 | `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
 
 上游组件和 nano 类型并非逐个对应。尤其要区分图中的**通用执行层**与模型内部的多个神经网络模块。只有需要独立调度和传输中间结果时，才考虑把 VAE 拆到单独的 GenStage。
 
-### 复用现有接口，按 Chunk 调度
+### 按 Step 调度，按 Chunk 输出
 
-现有 `DiffusionStage.step()` 在整轮去噪结束后设置 `finished=True`。世界模型需要区分两个事件：**Chunk 完成时返回视频，请求完成时才释放全部状态**。现有 `OmniOutput` 已经携带 `video`、`fps`、`chunk_idx` 和 `finished`，输出格式可以沿用。
-
-`BaseStage.update_request()` 为运行中更新预留了入口。还需要把用户的控制事件送到活跃请求，并实现模型侧的条件更新。
+Stage 首次执行请求时，把入队时保留的 Payload 交给 Engine 初始化 Session。之后每轮只发送一步命令。下面的伪代码展示正常路径，省略步数校验、取消和异常处理。
 
 ```python
-# nano 调度伪代码，省略初始化、取消和异常清理
-if state.step_in_chunk == 0:
-    apply_pending_updates(state)
-
-# Runner 绑定当前请求的 KV，并通过 Pipeline 完成一次预测与更新
-result = engine.execute_step(make_command(state))
+result = engine.execute_step(state.make_command())
 if not result.chunk_finished:
+    state.step_in_chunk += 1
     return []
 
-return emit_and_advance(state, result.video)
+finished = state.chunk_idx + 1 == state.num_chunks
+output = make_stage_output(result.payload, state.chunk_idx, finished)
+if finished:
+    engine.release_request(state.req_id)
+else:
+    state.chunk_idx += 1
+    state.step_in_chunk = 0
+return [output]
 ```
 
-`emit_and_advance` 先用当前 Chunk 编号构造输出。还有下一个 Chunk 时，保留请求和 KV，递增 Chunk 编号并将去噪计数归零。最后一个 Chunk、异常和取消路径都必须释放资源。
+`make_stage_output` 表示用当前 Chunk 编号封装结果。对标记为最终输出的 Stage，Orchestrator 从 Payload 取出视频和帧率，连同 `chunk_idx`、`finished` 一起返回。前两次输出的 `finished=False`，第三次为 `True`。
 
-包含 3 个 Chunk 的请求共调用 **12 次 Stage.step()、15 次 DiT 前向、3 次 VAE 解码**。三次输出依次包含 9、12、12 帧，只有第三次标记 `finished=True`。这是最小 CPU 回归测试可以直接核对的执行记录。
+实时输入还需接通 `BaseStage.update_request()` 与模型侧的动作处理。按[第 3 节](#m2-runtime)的设计，请求入口先记录事件，Pipeline 在准备下一个 Chunk 时取用。
+
+上述 33 帧请求的验收目标是 **12 次 Stage 调度、15 次 DiT 前向、3 次 VAE 解码**，依次输出 9、12、12 帧。通用调度测试可验证请求进度。前向次数和帧数还需接入模型后验证。
 
 ### 对齐实验
 

@@ -18,7 +18,7 @@
       <div class="response">写回 KV，解码</div>
       <div class="output">12 帧 · 结束</div>
     </div>
-    <figcaption>nano 请求时序（3 个 Chunk）。时间向下推进，突出显示的两行分别表示动作到达和条件生效。省略了请求入口与 Orchestrator 的转发。</figcaption>
+    <figcaption>nano 目标请求时序（3 个 Chunk）。时间向下推进，突出显示的两行分别表示动作到达和条件生效。图中省略请求入口、Orchestrator、Engine 和 Runner，Stage 经 Engine 和 Runner 调用 Pipeline。</figcaption>
   </figure>
 </template>
 
