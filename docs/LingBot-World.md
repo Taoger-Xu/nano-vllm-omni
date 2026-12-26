@@ -256,7 +256,7 @@ Stage 只关心一步计算何时完成。把后端操作固定下来，以后�
 | Self-Attention 的 Key 和 Value（KV） | 让新 Chunk 读取已有场景 | 保留可见历史 |
 | VAE 时序特征 | 让解码器接着上一帧输出 | 跨 Chunk 保留到请求结束 |
 
-#### 共享 Pipeline 如何只访问当前请求的 KV？ {#runtime-binding}
+#### 共享 Pipeline 如何只访问当前请求的 KV？ {#kv-binding-scope}
 
 第 5 次调度要为 A 生成 Chunk 1。Runner 已经找到了 A 的 Session，但执行去噪的 Pipeline 只有一份。如果上次计算留下的 KV 引用没有清除，下次执行 B 时就可能读到 A 的场景。
 
@@ -480,7 +480,7 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 | vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
 |---|---|
 | `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 保留轻量 Engine 选择后端，Runner 管理执行和 KV |
-| `SupportsARDiffusionPipeline` 与分步执行接口 | 用 `ARDiffusionPipelineProtocol` 定义计算接口，用 `ARDiffusionKVCapability` 声明规格与[绑定入口](#runtime-binding) |
+| `SupportsARDiffusionPipeline` 与分步执行接口 | 用 `ARDiffusionPipelineProtocol` 定义计算接口，用 `ARDiffusionKVCapability` 声明规格与[绑定入口](#kv-binding-scope) |
 | `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
 | `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
 
