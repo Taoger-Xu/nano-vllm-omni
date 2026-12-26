@@ -82,7 +82,7 @@ $$
 
 #### 输入请求
 
-给定一张森林道路的首帧，生成 33 帧视频。相机先静止，再沿道路前进，最后向右转。为了看清每次动作何时生效，先把三个动作写进请求，下一节再看实时输入。
+给定一张森林道路的首帧，生成 33 帧视频。相机先静止，再沿道路前进，最后向右转。
 
 下面是 nano 的**请求格式示意**。`LingBotWorldRequest` 和动作名称用于说明参数含义，尚未提供可运行的 API。
 
@@ -107,6 +107,14 @@ request = LingBotWorldRequest(
 | `num_inference_steps` | 决定每个 Chunk 内的去噪次数 |
 | `seed` | 在请求开始时初始化随机数生成器，后续 Chunk 依次取样 |
 | `camera_actions` | 本例按 Chunk 依次提供静止、前进、右转三个动作 |
+
+#### Offline Replay · 离线动作回放 {#offline-replay}
+
+本例在提交请求时就确定了全部相机动作。每个 Chunk 开始时，外层循环按索引读取 `request.camera_actions[chunk]`。例如，Chunk 2 的右转来自列表中的第三项。
+
+<LingBotFlow kind="offline-replay" />
+
+**流式输出和实时输入是两种独立的能力。** 本例用 `yield` 逐个返回 Chunk，但生成期间不会接收新动作。第 2.2 节将同一个右转动作改为用户在生成途中发出的指令。
 
 #### 33 帧如何划分为 3 个 Chunk？
 

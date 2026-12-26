@@ -10,6 +10,14 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const trio = [112, 330, 548]
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
+    case 'offline-replay':
+      node(155,106,230,'预设 Camera Actions','main')
+      for (const [i,action] of ['Static','Forward','Turn Right'].entries()) {
+        const y=38+i*68
+        node(502,y,244,'Chunk '+i+' · '+action)
+        wire('M270 106 H325 V'+y+' H380','main')
+      }
+      return [212,'请求提交时动作列表已固定，生成时按 Chunk 0、1、2 的顺序依次取用。']
     case 'frame-plan':
       node(330,26,288,'33 帧 → 9 个 Latent Frame','main')
       fork(330,46,trio,84)
