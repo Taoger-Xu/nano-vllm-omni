@@ -201,7 +201,7 @@ def generate(request):
 
 第 4 次调度完成去噪、历史提交和解码，用户收到了前 9 帧。此时还差 24 帧。**下一步该从哪里继续？** 模型已经算出了当前 Chunk，框架还要记住生成进度、保留场景历史，并决定下一条相机指令何时生效。
 
-下图按 nano 的目标架构说明各组件如何协作。当前已实现调度、Session、连续 KV 存储和绑定接口，Runner 的 KV 生命周期集成与 LingBot-World 模型计算仍待接入。
+以下按 nano 的目标架构说明各组件如何协作。开发中的 Runner 已接通 KV 分配、逐步绑定和释放。LingBot-World 的模型计算仍待接入。
 
 ### 3.1 如何一边生成，一边交付？ {#m2-runtime}
 
@@ -249,12 +249,6 @@ Stage 只关心一步计算何时完成。把后端操作固定下来，以后�
 
 图中 A、B 展示 Runner 的隔离能力。nano 当前的 Stage 每次只调度一个活跃请求。
 
-#### Pipeline 如何使用当前请求的历史？
-
-Runner 先按请求 ID 选择 Session，再把该 Session 的 KV 临时绑定到 Pipeline。
-
-<LingBotFlow kind="step-binding" />
-
 | 需要恢复什么 | 用途 | 保留多久 |
 |---|---|---|
 | 当前 Latent、Timestep | 继续上一次去噪 | 当前 Chunk |
@@ -262,7 +256,33 @@ Runner 先按请求 ID 选择 Session，再把该 Session 的 KV 临时绑定到
 | Self-Attention 的 Key 和 Value（KV） | 让新 Chunk 读取已有场景 | 保留可见历史 |
 | VAE 时序特征 | 让解码器接着上一帧输出 | 跨 Chunk 保留到请求结束 |
 
-Pipeline 通过可选的 `ARDiffusionKVCapability` 声明 KV 规格和绑定入口。每步结束或抛出异常时解除绑定，正常返回后 Session 继续持有 KV。
+#### 共享 Pipeline 如何只访问当前请求的 KV？ {#runtime-binding}
+
+第 5 次调度要为 A 生成 Chunk 1。Runner 已经找到了 A 的 Session，但执行去噪的 Pipeline 只有一份。如果上次计算留下的 KV 引用没有清除，下次执行 B 时就可能读到 A 的场景。
+
+**KV 的所有权属于 Session，KV 的临时访问权通过 Binding 提供给 Pipeline，Binding 的生命周期由 Runner 控制。**
+
+<LingBotFlow kind="step-binding" />
+
+#### 一次 Step 中，绑定何时生效、何时解除？
+
+Runner 用 Python 的 `with` 限定绑定范围。下面的伪代码省略了命令校验和异常清理。
+
+```python
+session = sessions[command.req_id]
+with pipeline.bind_ar_diffusion_state(session.req_id, session.kv_state):
+    return execute_pipeline_step(session, command)
+```
+
+<LingBotFlow kind="binding-scope" />
+
+1. **进入**。默认绑定实现检查 Session ID 和重复绑定，再令 `pipeline._kv_state = session.kv_state`。两者指向同一个对象，无需复制 K、V Tensor。
+2. **执行**。准备条件、去噪和采样更新都能访问这份历史。Chunk 末步还会在同一次绑定中提交 Clean KV 并解码。
+3. **退出**。即使在 `with` 内直接 `return`，Python 也会先执行清理，将 `pipeline._kv_state` 设回 `None`。若模型抛出异常，Runner 在解绑后回收失败的 Session。
+
+**解绑后，下一步还能读到什么？** 第 5 次调度只做了一次预测。第 6 次调度重新绑定 A 时，仍能读取 Chunk 0 的 4,680 个 Token。只有[释放请求](#m2-runner)才会回收这份 Cache。
+
+nano 通过可选的 `ARDiffusionKVCapability` 约定绑定入口。默认实现只允许同一个 Pipeline 同时绑定一个 Session，适用于同步执行。
 
 #### 哪些计算交给模型实现？
 
@@ -460,7 +480,7 @@ LingBot-World v2 的实时路径使用 Stepwise。表中的 Tick 是上游为其
 | vLLM-Omni 的实际组件 | nano 如何保留这项能力 |
 |---|---|
 | `ARDiffusionEngine` 与 `ARDiffusionModelRunner` | 保留轻量 Engine 选择后端，Runner 管理执行和 KV |
-| `SupportsARDiffusionPipeline` 与分步执行接口 | 提取执行方法到拟议 Protocol，缓存规格和绑定另行处理 |
+| `SupportsARDiffusionPipeline` 与分步执行接口 | 用 `ARDiffusionPipelineProtocol` 定义计算接口，用 `ARDiffusionKVCapability` 声明规格与[绑定入口](#runtime-binding) |
 | `LingBotWorldCausalDMDPipeline` | 用模型包实现条件编码、DMD 和流式解码 |
 | `close_ar_diffusion_session` | 由 nano 的 `close_session` 统一触发模型清理 |
 

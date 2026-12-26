@@ -174,6 +174,19 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
         node(x,232,190,i===2?'结束并释放请求':'保留状态，继续生成',i===2?'plain':'cache')
       }
       return [260,'蓝色数字是调度次数。第 4、8、12 次调度都产生输出，只有第 12 次结束整个请求。']
+    case 'binding-scope':
+      for (const [i,x] of trio.entries()) {
+        group(x-103,6,206,123,['进入 Step 前','执行 Step 中','正常返回后'][i])
+        node(x,78,184,i===1?'Pipeline|_kv_state → A':'Pipeline|_kv_state = None',i===1?'main':'plain',54)
+      }
+      wire('M330 105 V196','binding')
+      label(408,166,'临时引用','cache')
+      node(330,222,208,'KVState A|4,680 Tokens','cache',52)
+      node(112,222,158,'Session A')
+      wire('M191 222 H226','cache')
+      node(548,222,158,'K / V Tensor','cache')
+      wire('M434 222 H469','cache')
+      return [262,'第 5 次调度前后，Session A 一直持有同一份历史。虚线只在本次 Step 内存在。']
     case 'step-binding':
       node(330,26,248,'Runner · 执行请求 A','main')
       wire('M330 46 V62 H162 V78','main')
