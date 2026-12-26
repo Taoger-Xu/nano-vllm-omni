@@ -7,18 +7,28 @@ export default defineConfig({
   description: '极简、可读、Agent-Native 的全模态推理引擎教程与文档（对标 vLLM-Omni）',
 
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/nano-vllm-omni/logo.svg' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/nano-vllm-omni/mark.svg' }],
   ],
 
   markdown: {
     math: true,
+    config(md) {
+      const fence = md.renderer.rules.fence!
+      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+        const token = tokens[idx]
+        if (token.info.trim() === 'mermaid') {
+          return '<MermaidDiagram source="' + encodeURIComponent(token.content) + '" />\n'
+        }
+        return fence(tokens, idx, options, env, self)
+      }
+    },
     lineNumbers: true,
   },
 
   lastUpdated: true,
 
   themeConfig: {
-    logo: '/logo.svg',
+    logo: '/mark.svg',
     siteTitle: 'nano-vllm-omni',
 
     nav: [

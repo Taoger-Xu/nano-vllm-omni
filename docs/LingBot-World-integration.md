@@ -126,6 +126,52 @@ Executor 统一处理请求初始化、单步执行和资源回收。多卡模�
 
 ## 6. ARDiffusionModelRunner：运行时绑定 {#runner}
 
+### Stage、Runner、Pipeline 与 Cache 的职责
+
+```mermaid
+flowchart TB
+    subgraph Stage["Stage · 调度"]
+        direction TB
+        A["Waiting Queue"]
+        B["Chunk Progress"]
+        C["Step Progress"]
+        D["Streaming Output"]
+    end
+
+    subgraph Runner["Runner · 资源管理"]
+        direction TB
+        E["Session Table"]
+        F["KV Allocation"]
+        G["Runtime Binding"]
+        H["Resource Release"]
+    end
+
+    subgraph Pipeline["Pipeline · 模型计算"]
+        direction TB
+        I["Condition Encoding"]
+        J["DMD Sampling"]
+        K["Clean Forward"]
+        L["Streaming Decode"]
+    end
+
+    subgraph Cache["Cache · 存储管理"]
+        direction TB
+        M["Tensor Storage"]
+        N["History Read"]
+        O["Pending Write"]
+        P["Commit / Discard"]
+    end
+
+    Stage --> Runner
+    Runner --> Pipeline
+    Runner --> Cache
+    Pipeline --> Cache
+```
+
+Runner 为 Session 分配和释放 KV Cache。Pipeline 在 Clean Forward 中逐层写入 KV，所有 Layer 写入成功后才提交整个 Chunk。
+
+### 单次 Step 的执行与绑定
+
 <LingBotFlow kind="runner" />
 
 Runner 按请求 ID 选择 Session，校验当前 Chunk 和采样进度，再将 KV 绑定到 Pipeline。
