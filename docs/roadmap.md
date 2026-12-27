@@ -1,6 +1,6 @@
 # nano-vllm-omni 开发计划
 
-**当前主线 · LingBot-World 2.0**　[Config → KV Spec](./LingBot-World-practice#pipeline-config) 已完成。下一步实现 `LingBotWorldModelState`，让每个 Session 独立保存 Latent、Timestep、相机条件和随机数状态。
+**当前主线 · LingBot-World 2.0**　[Model State](./LingBot-World-practice#model-state) 已完成。下一步实现 Causal Video DiT，验证单个 Chunk 的前向计算。
 
 ## 五类模型与通用框架
 
@@ -51,8 +51,8 @@ flowchart TB
 ```mermaid
 flowchart TB
     C["3.1 · Config → KV Spec　✓"]
-    S["3.2 · Model State　下一步"]
-    T["3.3 · Causal Video DiT"]
+    S["3.2 · Model State　✓"]
+    T["3.3 · Causal Video DiT　下一步"]
     A["3.4 · Camera Processor"]
     D["3.5 · DMD Sampling<br/>4 次 Probe + 1 次 Clean Forward"]
     V["3.6 · Streaming VAE"]
@@ -68,9 +68,10 @@ flowchart TB
     P --> E
     E --> F["CPU 验收 · 3 秒内输出 3 个 Chunk<br/>9 + 12 + 12 = 33 帧"]
     style C fill:#dcfce7,stroke:#86b99a,color:#14532d
-    style S fill:#fef3c7,stroke:#d4af61,color:#78350f
+    style S fill:#dcfce7,stroke:#86b99a,color:#14532d
+    style T fill:#fef3c7,stroke:#d4af61,color:#78350f
     classDef later fill:#f1f5f9,stroke:#94a3b8,color:#334155
-    class T,A,D,V,P,E later
+    class A,D,V,P,E later
     style F fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
 ```
 
