@@ -300,40 +300,53 @@ flowchart TB
 
 ## 04 · Camera Processor：从动作到相机条件 {#camera}
 
-**接入计划 · Offline Replay**　沿用 `demo.png`、森林道路的 Prompt 和固定 Seed。请求生成 33 个 RGB Frame，三个 Chunk 依次静止、前进、右转。每个 Chunk 开始时生成一次 `camera_condition`。
+**用户按下 W 键之后，LingBot-World 如何让画面产生向前移动的效果？**
 
 ```mermaid
-flowchart TB
-    A["Pipeline 取出当前 Chunk 的动作"] --> B["每个 Latent Frame 一组按键"]
-    subgraph CP["Camera Processor · 待实现"]
-        B --> P["积分得到 3 个绝对位姿"]
-        P --> D["计算相邻位姿的变化"]
-        D --> R["生成像素射线"]
-        K["相机内参"] --> R
-        R --> F["Pixel Unshuffle × 8"]
-    end
-    F --> S["Model State · camera_condition<br/>1 × 384 × 3 × 60 × 104"]
-    S --> E["Transformer.embed_camera · 已实现<br/>1 × 4680 × 5120"]
-    E --> M["各层 Camera Modulation"]
-    class E,M history
-    class P,D,R,F focus
-    style S fill:#fff1d6,color:#795313
+flowchart LR
+    A["Camera Actions<br/>用户想做什么"]
+    B["Camera Pose<br/>相机在哪里，朝向哪里"]
+    C["Camera Condition<br/>Transformer 接收什么"]
+
+    A --> B --> C
+
+    style A fill:#e8edfa,color:#24385d
+    style B fill:#fff1d6,color:#795313
+    style C fill:#e4f3ed,color:#205440
 ```
 
-首版计划将几何计算放在 `models/lingbot_world/camera.py`。Processor 无需加载权重。下游的 [Camera Patch Embedding 和 Camera Modulation](#dit) 已能消费编码后的相机条件。
+W 让相机沿当前朝向在水平面上前进。Camera Processor 将相邻位姿的变化编码成每个像素的射线。Transformer 在每层 Self-Attention 之后，用相机特征逐 Token 调整视频特征，引导去噪过程生成向前移动的视角。
 
-### 4.1 动作粒度 · 一个 Chunk 对应三组输入
-
-nano 拟保留每个 Chunk 一个动作名的简写。Pipeline 将动作展开成上游 [actions.py](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/actions.py) 使用的逐 Latent Frame 按键序列。
+沿用 `demo.png`、森林道路的 Prompt 和固定 Seed。**Offline Replay** 用预设脚本模拟按键，生成目标为 33 个 RGB Frame。以 Chunk 1 为例，输入和目标张量如下。
 
 ```python
+# 用户为整个 Request 指定三个 Chunk 的动作
 camera_actions = ("static", "forward", "turn_right")
-camera_action_script = (
-    ((), (), ()),
-    (("w",), ("w",), ("w",)),
-    (("l",), ("l",), ("l",)),
-)
+
+# Transformer 每次只接收当前 Chunk 的相机条件（480 × 832）
+camera_condition.shape  # [1, 384, 3, 60, 104]
 ```
+
+nano 已实现动作解析和 [Transformer 的相机调制](#dit)。中间的位姿积分与射线编码待接入，实时键盘输入留到后续实现。
+
+### 4.1 从 forward 到 W · 如何读取动作脚本？
+
+`parse_camera_action_script()` 将每个 Chunk 的简写展开成上游 [actions.py](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/actions.py) 使用的逐 Latent Frame 按键序列。
+
+```python
+from nano_vllm_omni.models.lingbot_world.camera import parse_camera_action_script
+
+camera_actions = ("static", "forward", "turn_right")
+script = parse_camera_action_script(camera_actions, frames_per_chunk=3)
+
+script             # 整个 Request
+script[1]          # Chunk 1 的三组按键 (("w",), ("w",), ("w",))
+script[1][0]       # Latent Frame 3 的全部按键 ("w",)
+script[1][0][0]    # 第一个按键 "w"
+```
+
+索引从 0 开始。Chunk 0 占用 Latent Frame 0–2，所以 Chunk 1 的第一个位置对应全局索引 `1 × 3 + 0 = 3`。这里的 `"forward"` 表示连续三个 Latent Frame 都按住 W。
+
 
 ```mermaid
 flowchart LR
@@ -413,6 +426,26 @@ condition = folded.permute(1, 0, 2, 3).unsqueeze(0).contiguous()
 
 每个 8 × 8 区域的 6 个分量重排为 384 个通道。Transformer 再将相邻 2 × 2 个位置拼成 1536 维向量，投影到 5120 维，与视频的 4680 个 Token 逐一对齐。
 
+#### 从脚本到 Transformer 的完整路径
+
+```mermaid
+flowchart TB
+    A["script[1] · 三组 W"] --> B["每个 Latent Frame 一组按键"]
+    subgraph CP["Camera Processor · 待实现"]
+        B --> P["积分得到 3 个绝对位姿"]
+        P --> D["计算相邻位姿的变化"]
+        D --> R["生成像素射线"]
+        K["相机内参"] --> R
+        R --> F["Pixel Unshuffle × 8"]
+    end
+    F --> S["Model State · camera_condition<br/>1 × 384 × 3 × 60 × 104"]
+    S --> E["Transformer.embed_camera · 已实现<br/>1 × 4680 × 5120"]
+    E --> M["各层 Camera Modulation"]
+    class A,E,M history
+    class P,D,R,F focus
+    style S fill:#fff1d6,color:#795313
+```
+
 ### 4.4 状态归属 · 哪些值跨 Chunk 保存？
 
 ```mermaid
@@ -452,7 +485,7 @@ state.camera_pose, state.camera_pitch = pose, pitch
 
 | 步骤 | 实现内容 | 验收用例 |
 |---|---|---|
-| 1 | 动作解析与校验 | 展开简写，支持组合键，拒绝未知按键和长度错误的 Chunk |
+| 1 | 动作解析与校验（已实现） | 展开简写，支持组合键，拒绝未知按键和长度错误的 Chunk |
 | 2 | 位姿积分与 `CameraTrajectory` | 静止保持单位矩阵，连续前进三次约 0.15，验证旋转与 Pitch 限制 |
 | 3 | Anchor 与相对位姿 | 跨 Chunk 第一次移动不丢失，静止时无 NaN，组合动作验证归一化 |
 | 4 | 内参与射线编码 | 与上游同输入逐通道对照，验证原点、方向顺序和单位向量长度 |
