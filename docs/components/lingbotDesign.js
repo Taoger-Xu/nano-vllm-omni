@@ -73,6 +73,21 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
         node(x,172,w,method+'|'+task,'plain',52)
       }
       return [210,'Engine 持有执行后端。Executor 规定后端要提供的四个操作，单卡由 Runner 实现。']
+    case 'resume-request':
+      node(330,28,332,'Stage · StepCommand (A, 1, 1)','main')
+      wire('M330 48 V80')
+      node(330,100,332,'Runner · 按 req_id 查找 Session A')
+      fork(330,120,trio,154)
+      row(174,['Expected Position','Model State','KV State'],'cache')
+      row(240,['Chunk 1 · Step 1','Latent · 时间步 · 相机','Chunk 0 · 4,680 Tokens'])
+      trio.forEach(x=>wire('M'+x+' 194 V220'))
+      row(306,['校验命令顺序','传入模型状态','绑定历史 KV'],'main')
+      trio.forEach(x=>wire('M'+x+' 260 V286'))
+      wire('M112 326 V354 H232 V380')
+      wire('M330 326 V380','main')
+      wire('M548 326 V354 H428 V380','binding')
+      node(330,405,346,'共享 Pipeline · 第二次去噪|更新 A 的 Latent，历史长度不变','main',50)
+      return [440,'实线表示校验和参数传递，绿色虚线表示只在本次 Step 内有效的 KV 绑定。']
     case 'runner-tree':
       node(330,28,252,'ARDiffusionModelRunner','main')
       fork(330,48,trio,82)
