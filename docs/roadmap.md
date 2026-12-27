@@ -1,6 +1,6 @@
 # nano-vllm-omni 开发计划
 
-**当前主线 · LingBot-World 2.0**　[Model State](./LingBot-World-practice#model-state) 已完成。下一步实现 Causal Video DiT，验证单个 Chunk 的前向计算。
+**当前主线 · LingBot-World 2.0**　[Model State](./LingBot-World-practice#model-state) 已完成。Causal Video DiT 已完成 Patch Embedding，下一步实现 Condition Embedding。
 
 ## 五类模型与通用框架
 
@@ -52,7 +52,7 @@ flowchart TB
 flowchart TB
     C["3.1 · Config → KV Spec　✓"]
     S["3.2 · Model State　✓"]
-    T["3.3 · Causal Video DiT　下一步"]
+    T["3.3 · Causal Video DiT　进行中"]
     A["3.4 · Camera Processor"]
     D["3.5 · DMD Sampling<br/>4 次 Probe + 1 次 Clean Forward"]
     V["3.6 · Streaming VAE"]
@@ -75,4 +75,4 @@ flowchart TB
     style F fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
 ```
 
-[通用框架能力](./LingBot-World#architecture) · [接入实战](./LingBot-World-practice) · [验收计划](./LingBot-World-integration)
+[模型架构](./LingBot-World-model) · [推理框架设计](./LingBot-World) · [接入实战](./LingBot-World-practice) · [高级特性](./LingBot-World-advanced)

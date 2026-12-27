@@ -11,9 +11,10 @@ const modelGuides = [
   {
     text: 'Category 5 · LingBot-World 2.0',
     items: [
-      { text: '通用框架能力', link: '/LingBot-World' },
-      { text: 'LingBot-World 2.0 接入实战', link: '/LingBot-World-practice' },
-      { text: '接入设计与验收', link: '/LingBot-World-integration' },
+      { text: '模型架构', link: '/LingBot-World-model' },
+      { text: '推理框架设计', link: '/LingBot-World' },
+      { text: '接入实战', link: '/LingBot-World-practice' },
+      { text: '高级特性', link: '/LingBot-World-advanced' },
     ],
   },
 ]

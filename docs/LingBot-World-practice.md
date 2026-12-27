@@ -1,11 +1,11 @@
 ---
-pageClass: lingbot-practice
+pageClass: lingbot-guide
 description: 从 Config、Session 到 Causal DiT、DMD 和 Streaming VAE，分八步接入 LingBot-World 2.0 Causal Fast。
 ---
 
 # LingBot-World 2.0 接入实战
 
-**目标**　用 CPU Mini Model 跑通一次 33 帧请求。当前已完成 Config 和 Model State，下一步实现 Causal Video DiT。
+**目标**　用 CPU Mini Model 跑通一次 33 帧请求。当前已完成 Config、Model State 和 Patch Embedding，下一步接入 Timestep 与文本条件。
 
 ## 接入顺序 {#pipeline-integration}
 
@@ -23,7 +23,7 @@ flowchart TB
     class C focus
 ```
 
-总览中绿色为已完成步骤，蓝色为下一步。
+总览中绿色为已完成步骤，蓝色为进行中的步骤。
 
 ## 01 · Config：声明 KV 规格 {#pipeline-config}
 
@@ -154,48 +154,26 @@ flowchart TB
 
 ## 03 · Causal Video DiT：预测当前 Chunk {#dit}
 
-**下一步**　先用 Mini 配置验证一次前向。64 × 64 输入对应 48 个 Token，Hidden Size 为 128。
+### 3.1 Patch Embedding · 已实现
 
-```mermaid
-flowchart TB
-    N["Noisy Latent · 16"] --> X["Channel Concat · 36"]
-    I["Image Latent · 16<br/>Mask · 4"] --> X
-    X --> P["3D Patch Embedding<br/>B × 48 × 128"]
-    P --> A["Block-Causal Self-Attention<br/>QK Norm · 3D RoPE"]
-    K["History KV"] --> A
-    T["Timestep"] --> M["Time Modulation"]
-    M --> A
-    A --> C["Camera Modulation"]
-    C --> CA["Text Cross-Attention"]
-    TXT["Prompt Embeddings"] --> CA
-    CA --> F["FFN · 128 → 256 → 128"]
-    M --> F
-    F -->|"完成 2 层 Block"| O["Output Projection · Unpatchify"]
-    O --> Y["Prediction · B × 16 × 3 × 8 × 8"]
-    class P,A,CA,F focus
-    class K,Y history
-```
+`LingBotWorldTransformer.embed_patches()` 接收拼好的 36 通道 Latent。通道顺序对齐[上游 DMD 输入](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/dmd_block.py#L177)。
 
-验收时检查 Prediction 与 Noisy Latent 同形、数值有限，Probe 前后 `committed_tokens` 不变。
+[Patch Embedding 维度图](./LingBot-World-model#patch) · `embed_patches()` 只接收完整 Chunk。用非方形网格逐 Patch 对照，验证 Token 顺序和 KV Spec。
+
+### 3.2 后续前向路径 · 计划
+
+| 实现顺序 | Mini 测试检查点 |
+|---|---|
+| [Timestep Embedding](./LingBot-World-model#timestep) | 时间向量 `[B,3,128]`，调制参数 `[B,3,6,128]` |
+| [3D RoPE 与 Self-Attention](./LingBot-World-model#attention) | 每层 Q、K、V 各为 `[B,48,4,32]`，Probe 保持历史长度不变 |
+| [Cross-Attention 与 FFN](./LingBot-World-model#conditions) | 两层 Block 均保持 `[B,48,128]` |
+| [Output Head](./LingBot-World-model#head) | Prediction 与输入 Latent 同形，均为 `[B,16,3,8,8]` |
 
 ## 04 · Camera Processor：注入当前动作 {#camera}
 
 **计划**　先实现 Offline Replay。固定 Prompt、首帧和 Seed，只修改 Chunk 2 的动作。
 
-```mermaid
-flowchart TB
-    A["camera_actions"] --> C["按 committed_chunks 取动作"]
-    C --> P["更新 Camera Pose"]
-    H["上一 Chunk 的 Pose"] --> P
-    P --> E["Plücker Embedding"]
-    I["相机内参"] --> E
-    E --> M["Camera Condition"]
-    M --> D["DiT · Camera Modulation"]
-    class M,D focus
-    class H history
-```
-
-预期 Chunk 0、1 的结果保持一致，Chunk 2 的预测发生变化。
+用[相机调制](./LingBot-World-model#conditions)检查条件注入。预期前两个 Chunk 保持一致，第三个 Chunk 的预测发生变化。
 
 ## 05 · DMD：四次 Probe，一次 Commit {#dmd}
 
@@ -224,22 +202,7 @@ flowchart TB
 
 **计划**　每次解码 3 个 Latent Frame。首个 Chunk 单独处理首帧，后续 Chunk 复用同一请求的 VAE Cache。
 
-```mermaid
-flowchart TB
-    A["Chunk 0"] --> D0["Decode · 1 + 2 × 4"]
-    B["Chunk 1"] --> D1["Decode · 3 × 4"]
-    C["Chunk 2"] --> D2["Decode · 3 × 4"]
-    D0 -.->|"VAE Cache"| D1
-    D1 -.->|"VAE Cache"| D2
-    D0 --> F0["9 帧"]
-    D1 --> F1["12 帧"]
-    D2 --> F2["12 帧"]
-    F0 --> O["33 帧"]
-    F1 --> O
-    F2 --> O
-    class D0,D1,D2 focus
-    class O history
-```
+按[解码时序](./LingBot-World-model#streaming-vae)断言三次返回 9、12、12 帧，再检查新请求的 VAE Cache 为空。
 
 ## 07 · Pipeline：实现 Runner 的执行契约 {#pipeline}
 
@@ -283,40 +246,4 @@ flowchart TB
 
 **CPU 验收目标**　3 秒内完成 12 次 Probe、3 次 Clean Forward 和 3 次 Commit。取消后新请求的状态独立。
 
-[通用框架能力](./LingBot-World) · [接入设计与验收计划](./LingBot-World-integration) · [开发路线图](./roadmap)
-
-<style>
-.lingbot-practice .mermaid-flow {
-  padding: 18px 12px 8px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  background: var(--vp-c-bg-soft);
-}
-.lingbot-practice .mermaid-flow > button > span:first-child {
-  overflow-x: auto;
-}
-.lingbot-practice .mermaid-flow > button svg {
-  width: max(100%, 580px);
-}
-.lingbot-practice .mermaid-flow .node rect {
-  rx: 7px;
-  fill: var(--vp-c-bg) !important;
-  stroke: var(--vp-c-divider) !important;
-}
-.lingbot-practice .mermaid-flow .node.focus rect {
-  fill: var(--vp-c-indigo-soft) !important;
-  stroke: var(--vp-c-indigo-1) !important;
-}
-.lingbot-practice .mermaid-flow .node.history rect {
-  fill: var(--vp-c-green-soft) !important;
-  stroke: var(--vp-c-green-1) !important;
-}
-.lingbot-practice .mermaid-flow svg text,
-.lingbot-practice .mermaid-flow svg tspan {
-  fill: var(--vp-c-text-1) !important;
-  font-family: var(--vp-font-family-base) !important;
-}
-.lingbot-practice .mermaid-flow svg .flowchart-link { stroke: var(--vp-c-text-3) !important }
-.lingbot-practice .mermaid-flow svg marker path { fill: var(--vp-c-text-3) !important; stroke: none !important }
-.lingbot-practice .mermaid-flow svg .edgeLabel rect { fill: var(--vp-c-bg-soft) !important; opacity: 1 !important }
-</style>
+[模型架构](./LingBot-World-model) · [推理框架设计](./LingBot-World) · [接入实战](./LingBot-World-practice) · [高级特性](./LingBot-World-advanced)
