@@ -10,6 +10,60 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
   const trio = [112, 330, 548]
   const row = (y, items, tone='plain') => items.forEach((s,i) => node(trio[i],y,202,s,tone))
   switch (kind) {
+    case 'mini-world-path':
+      column(238,28,302,['Stage · 提交 Step 命令','Runner · 绑定 Session KV','Mini DiT · 读取历史并预测','DMD · 更新 Latent','Clean Forward · 写入各层 KV','Commit · 提交完整 Chunk','Streaming VAE · 解码新增帧'])
+      node(540,152,204,'DenseVideoKVCache','cache')
+      wire('M438 152 H389','cache')
+      wire('M389 338 H540 V172','cache')
+      label(466,268,'更新历史','cache')
+      wire('M87 214 H24 V28 H87','loop')
+      label(54,116,'下步','loop')
+      wire('M389 400 H651 V2 H238 V8','binding')
+      label(531,388,'下一个 Chunk','cache')
+      return [430,'前 3 次更新后，下一次调度继续去噪。第 4 次更新后才执行 Clean Forward、提交 KV 并解码。']
+    case 'omni-features':
+    case 'nano-plan': {
+      const upstream = kind === 'omni-features'
+      const branches = upstream ? [
+        ['服务与交互', '离线轨迹 · 实时相机事件', '播放反馈 · fMP4 传输'],
+        ['调度与执行', '单 Stage · 按 Step 调度', 'Runner · Session 绑定'],
+        ['记忆与显存', '分页 KV · Sink 与滑动窗口', '按位姿检索 · WorldKV（实验）'],
+        ['模型与解码', '文本、首帧、相机 → DiT', 'DMD 采样 · 流式 VAE'],
+        ['并行与加速', 'Ulysses SP · VAE 空间分片', 'FP8 · SageAttention · 编译'],
+      ] : [
+        ['已验证', '单卡执行路径 · Session 隔离', 'CPU Attention · Dense KV'],
+        ['下一步', 'Mini DiT · 相机调制 · DMD', '固定轨迹 · 逐层对齐'],
+        ['长上下文', '先限制窗口，再按页分配', '验证历史位置与显存上限'],
+        ['实时交互', '动作队列 · 流式 VAE', 'WebSocket · 播放反馈'],
+        ['按需优化', '先测瓶颈，再选算子或多卡', '长期记忆与压缩单独验证'],
+      ]
+      node(82,270,150,upstream?'vLLM-Omni|LingBot-World':'nano|接入计划','main',66)
+      branches.forEach(([title,a,b],i)=>{
+        const y=54+i*108
+        const tone=i===2 || (!upstream && i===0)?'cache':'main'
+        wire('M157 270 H180 V'+y+' H205')
+        node(278,y,146,title,tone)
+        for(const [j,text] of [a,b].entries()){
+          const dy=j?23:-23
+          wire('M351 '+y+' h22 v'+dy+' h16',tone)
+          node(522,y+dy,266,text)
+        }
+      })
+      return [540,upstream?'五个分支表示能力分类。实际启用的功能由模型、部署配置和设备共同决定。':'第一行是当前工作区的验证范围，其余各行是后续接入和验证任务。']
+    }
+    case 'world-memory':
+      node(330,28,304,'已提交的 Chunk · KV 与相机位姿','main')
+      fork(330,48,[164,496],86)
+      node(164,110,292,'GPU · 常驻历史|早期 Sink + 近期窗口','cache',48)
+      node(496,110,292,'CPU · WorldKV Bank|按相机位姿索引历史','plain',48)
+      wire('M496 134 V176')
+      node(496,200,292,'仅检索已离开窗口的 Chunk|按平移与旋转距离排序','plain',48)
+      node(164,200,292,'当前 Chunk 的相机位姿','main')
+      wire('M310 200 H350','main')
+      wire('M18 110 H7 V254 H208 V278','cache')
+      wire('M496 224 V254 H452 V278')
+      node(330,304,352,'组装本次 Attention 可见的 KV|常驻历史 + 检索结果 + 当前 KV','cache',52)
+      return [340,'WorldKV 是可选路径。历史移出近期窗口之后，才有资格作为检索结果重新参与 Attention。']
     case 'offline-replay':
       node(155,106,230,'预设 Camera Actions','main')
       for (const [i,action] of ['Static','Forward','Turn Right'].entries()) {
