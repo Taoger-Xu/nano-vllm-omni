@@ -1,4 +1,5 @@
 <script setup>
+import ModelLandscape from '../../components/ModelLandscape.vue'
 import DefaultTheme from 'vitepress/theme'
 import { useData } from 'vitepress'
 import { computed, onMounted, ref } from 'vue'
@@ -18,6 +19,12 @@ function toggle() {
 
 <template>
   <DefaultTheme.Layout :class="{ 'wide-reading': compact }">
+    <template #home-hero-after>
+      <section class="home-landscape">
+        <h2>六类模型学习路线</h2>
+        <ModelLandscape />
+      </section>
+    </template>
     <template #nav-bar-content-before>
       <button v-if="!frontmatter.layout || frontmatter.layout === 'doc'" class="nav-toggle"
               :aria-label="label" :title="label" :aria-pressed="compact" @click="toggle">
@@ -31,6 +38,8 @@ function toggle() {
 </template>
 
 <style>
+.home-landscape { padding: 0 24px; margin: 32px auto 48px }
+.home-landscape h2 { text-align: center; font-size: 24px; font-weight: 600 }
 .nav-toggle { display: none }
 @media (min-width: 960px) {
   .nav-toggle { display:grid; place-items:center; width:34px; height:34px; flex-shrink:0; border-radius:8px; color:var(--vp-c-text-2) }

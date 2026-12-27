@@ -1,5 +1,5 @@
 ---
-pageClass: lingbot-guide
+pageClass: model-guide
 description: 跟踪 LingBot-World 2.0 Causal Fast 从视频 Patch 到输出 Latent 的形状，拆解时间调制、相机条件、文本注意力与历史 KV。
 ---
 

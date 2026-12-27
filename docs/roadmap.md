@@ -2,7 +2,7 @@
 
 **当前主线 · LingBot-World 2.0**　[Model State](./LingBot-World-practice#model-state) 已完成。Causal Video DiT 已完成 Patch Embedding，下一步实现 Condition Embedding。
 
-## 五类模型与通用框架
+## 六类模型与通用框架
 
 ```mermaid
 flowchart TB
@@ -13,6 +13,8 @@ flowchart TB
     AR --> Q["01 · 全模态语音<br/>Qwen2.5-Omni-3B<br/>真权重流式推理已跑通"]
     DIF --> V["03 · 视频扩散<br/>LingBot-Video-1.3B<br/>DiT 接入中"]
     CA --> W["05 · 交互式世界模型<br/>LingBot-World 2.0<br/>模型适配中"]
+    CA -.-> VS["05 · AR-Diffusion<br/>Vidu-S3 Editing Mini"]
+    DIF -.-> PI["06 · VLA<br/>π0.5 · 规划"]
     AR -.-> B["04 · 理解与生成<br/>BAGEL"]
     DIF -.-> B
     DIF -.-> I["02 · 图像扩散<br/>SD3.5-Medium / FLUX"]
@@ -23,10 +25,10 @@ flowchart TB
     class O,AR,DIF,CA core
     class Q done
     class V,W active
-    class B,I later
+    class B,I,VS,PI later
 ```
 
-[核心架构](./architecture) · [Qwen2.5-Omni 接入实战](./Qwen2.5-Omni-3B-practice) · [五类模型全景](./model_landscape_and_agent_native)
+[核心架构](./architecture) · [Qwen2.5-Omni 接入实战](./Qwen2.5-Omni-3B-practice) · [六类模型全景](./model_landscape_and_agent_native)
 
 ## LingBot-World 2.0 接入路线
 

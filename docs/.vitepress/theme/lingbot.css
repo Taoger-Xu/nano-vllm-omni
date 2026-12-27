@@ -1,38 +1,38 @@
-.lingbot-guide .mermaid-flow {
+.model-guide .mermaid-flow {
   padding: 18px 12px 8px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 12px;
   background: var(--vp-c-bg-soft);
 }
-.lingbot-guide .mermaid-flow > button > span:first-child {
+.model-guide .mermaid-flow > button > span:first-child {
   overflow-x: auto;
 }
-.lingbot-guide .mermaid-flow > button svg {
+.model-guide .mermaid-flow > button svg {
   width: max(100%, 580px);
 }
-.lingbot-guide .mermaid-flow .node rect {
+.model-guide .mermaid-flow .node rect {
   rx: 7px;
   fill: var(--vp-c-bg) !important;
   stroke: var(--vp-c-divider) !important;
 }
-.lingbot-guide .mermaid-flow .node.focus rect {
+.model-guide .mermaid-flow .node.focus rect {
   fill: var(--vp-c-indigo-soft) !important;
   stroke: var(--vp-c-indigo-1) !important;
 }
-.lingbot-guide .mermaid-flow .node.history rect {
+.model-guide .mermaid-flow .node.history rect {
   fill: var(--vp-c-green-soft) !important;
   stroke: var(--vp-c-green-1) !important;
 }
-.lingbot-guide .mermaid-flow svg text,
-.lingbot-guide .mermaid-flow svg tspan {
+.model-guide .mermaid-flow svg text,
+.model-guide .mermaid-flow svg tspan {
   fill: var(--vp-c-text-1) !important;
   font-family: var(--vp-font-family-base) !important;
 }
-.lingbot-guide .mermaid-flow svg .flowchart-link { stroke: var(--vp-c-text-3) !important }
-.lingbot-guide .mermaid-flow svg marker path { fill: var(--vp-c-text-3) !important; stroke: none !important }
-.lingbot-guide .mermaid-flow svg .edgeLabel rect { fill: var(--vp-c-bg-soft) !important; opacity: 1 !important }
+.model-guide .mermaid-flow svg .flowchart-link { stroke: var(--vp-c-text-3) !important }
+.model-guide .mermaid-flow svg marker path { fill: var(--vp-c-text-3) !important; stroke: none !important }
+.model-guide .mermaid-flow svg .edgeLabel rect { fill: var(--vp-c-bg-soft) !important; opacity: 1 !important }
 /* 与 Mermaid 测量节点高度时使用的行高一致，避免 VitePress 段落样式裁掉末行。 */
-.lingbot-guide .mermaid-flow foreignObject p {
+.model-guide .mermaid-flow foreignObject p {
   line-height: 1.5;
   margin: 0;
 }

@@ -17,6 +17,12 @@ const modelGuides = [
       { text: '高级特性', link: '/LingBot-World-advanced' },
     ],
   },
+  {
+    text: 'Category 5 · Vidu-S3',
+    items: [
+      { text: '模型架构', link: '/Vidu-S3/model' },
+    ],
+  },
 ]
 
 export default defineConfig({
@@ -63,8 +69,8 @@ export default defineConfig({
         text: '一、全景与核心抽象',
         collapsed: false,
         items: [
-          { text: '全模态 5 大类模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
-          { text: 'Stage 抽象与请求生命周期复盘', link: '/review' },
+          { text: '六类模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
+          { text: '一套 Stage 抽象如何支持六类模型', link: '/review' },
           { text: '核心系统架构设计', link: '/architecture' },
           { text: '核心接口契约（Interfaces）', link: '/interfaces' },
         ],

@@ -1,5 +1,5 @@
 ---
-pageClass: lingbot-guide
+pageClass: model-guide
 description: 从 Config、Session 到 Causal DiT、DMD 和 Streaming VAE，分八步接入 LingBot-World 2.0 Causal Fast。
 ---
 

@@ -1,14 +1,16 @@
-# 全模态模型全景分类、代码量演进与 Agent-Native 架构规划
+<script setup>
+import ModelLandscape from './components/ModelLandscape.vue'
+</script>
 
-本文档系统梳理 `vLLM-Omni` 支持的 100+ 全模态/扩散/世界模型架构分类、每类模型的典型计算图与推理优化技术，评估 `nano-vllm-omni` 接入全部 5 类代表模型后的代码规模，并参考 [mlc-ai/pith-train](https://github.com/mlc-ai/pith-train) 给出 **不改变 `vLLM-Omni` 核心抽象前提下的 Agent-Native 改造方案**。
+# nano-vllm-omni 六类模型全景与 Agent-Native 架构
 
----
+<ModelLandscape />
 
-## 一、vLLM-Omni 模型全景图与 5 大分类
+**DreamZero** 连接两条学习路线。沿 [LingBot-World](./LingBot-World-model) 学习视频预测，沿 π0.5 学习动作预测，再研究两者如何联合生成。
 
-![vLLM-Omni Broad Model Support](../assets/omni_model_landscape.png)
+## 一、六类模型与 Stage 拓扑
 
-尽管图中列出的模型家族众多，但从 **推理执行范式与 Stage 拓扑** 视角出发，全部可以归结为以下 **5 大类**，且全部由 `AR`、`Diffusion`、`Generation` 三种基础 Stage 积木组合而成：
+这是 nano 的学习分类。箭头表示能力之间的联系，具体接入进度见[开发路线图](./roadmap)。
 
 | 类别 | 架构范式 | 图中代表模型 | `nano-vllm-omni` 对应 Stage 拓扑 | 推荐 `nano` 单卡代表（5090 / L4） |
 | :--- | :--- | :--- | :--- | :--- |
@@ -16,11 +18,14 @@
 | **2. 纯图像扩散模型** | 2D DiT + 2D VAE | Qwen-Image、FLUX、Stable Diffusion 3、Ovis-Image、LongCat-Image、Hunyuan Image | `DiffusionStage (4D Latents)` | **`FLUX.2-klein` / `SD3.5-Medium` / `Qwen-Image`** |
 | **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（准备接入🚧） |
 | **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | **`BAGEL-7B-MoT`**（或轻量化 AR+DiT） |
-| **5. 世界模型与具身智能** | 因果分块视频扩散 + 相机/动作策略 | LingBot-World 2.0、DreamZero、Cosmos 3 | `Condition/Policy Stage ↔ Causal DiffusionStage` | **[LingBot-World 2.0（14B）](./LingBot-World-model) / `Cosmos-Predict` 轻量版** |
+| **5. AR-Diffusion** | Chunk 间自回归，Chunk 内扩散 | LingBot-World、Vidu-S3 | `CausalDiffusionStage` | [LingBot-World](./LingBot-World-model) / [Vidu-S3](./Vidu-S3/model) |
+| **6. VLA** | 视觉、语言与机器人状态 → 动作 | π0、π0.5、GR00T | π0.5 可参考单个 `DiffusionStage` | π0.5（规划） |
 
----
+::: details 查看 vLLM-Omni 模型家族全景
+![vLLM-Omni Broad Model Support](../assets/omni_model_landscape.png)
+:::
 
-## 二、五大类模型结构图与核心优化技术
+## 二、六类模型结构图与核心优化技术
 
 ### 类别 1：全模态语音 / 音频交互模型（Multi-Stage AR + Vocoder）
 
@@ -89,7 +94,7 @@
 
 ---
 
-### 类别 5：世界模型与具身智能模型（World Models & VLA）
+### 类别 5：AR-Diffusion 与世界模型
 
 #### 模型结构图
 
@@ -105,9 +110,29 @@
 
 ---
 
-## 三、支持 5 类代表模型后，`nano-vllm-omni` 的代码量估算
+### 类别 6：视觉语言动作模型（VLA）
 
-当前 `nano-vllm-omni` 全仓为 **24 个文件 / 2,966 行**。如果为上述 5 类模型各接入 1 个高质量单卡代表，代码量增长非常可控，**完全不会像 `vLLM-Omni` 那样膨胀到 10 万+ 行**：
+```mermaid
+flowchart TB
+    I["相机观测"] --> V["VLM Prefill"]
+    L["语言指令与机器人状态"] --> V
+    V --> K["Prefix KV"]
+    K --> A["Action Expert"]
+    N["Action Noise"] --> A
+    A --> F["Flow Matching"]
+    F -->|"继续去噪"| A
+    F --> O["Action Chunk"]
+```
+
+[π0.5 的上游部署](https://github.com/vllm-project/vllm-omni/blob/main/recipes/lerobot/Pi05.md)在一次动作预测中复用 Prefix KV，输出连续动作序列。
+
+---
+
+## 三、原五类模型的代码量估算
+
+以下保留早期规划基线，未计入新增的 VLA 方向。
+
+估算时 `nano-vllm-omni` 全仓为 **24 个文件 / 2,966 行**。如果为前 5 类模型各接入 1 个高质量单卡代表，代码量增长非常可控，**完全不会像 `vLLM-Omni` 那样膨胀到 10 万+ 行**：
 
 | 模块 | 当前行数 | 接入 5 类代表后的预估行数 | 增量说明 |
 | :--- | :---: | :---: | :--- |
@@ -122,10 +147,6 @@
 | **单卡全量合计（不含多卡并行）** | **2,966** | **~6,300 行** | **大约膨胀为现在的 2.1 倍** |
 | *（可选）教学级多卡并行模块*（CFG-P + Ulysses SP + 跨进程 IPC Connector） | 0 | *+700 ~ 1,200* | 按需叠加，保持单文件可读 |
 | **最终全仓规模（含可选教学并行）** | **2,966** | **~7,000 – 7,500 行** | **比 PithTrain (~11K 行) 更紧凑，AI Agent 可一次性通读全仓！** |
-
-> **关键结论**：只要坚持把通用能力沉淀到 `stages/`，每个新模型只写薄适配层（450–750 行），即使覆盖全部 5 大类全模态模型，整仓依然能稳稳控制在 **~6,300–7,500 行**——刚好落在 **人类和 Coding Agent 都能端到端完整装进上下文的黄金区间**。
-
----
 
 ## 四、仿照 `mlc-ai/pith-train` 打造 Agent-Native 的 `nano-vllm-omni`
 
@@ -181,7 +202,7 @@
 | 维度 | 当前 `nano-vllm-omni` | Agent-Native `nano-vllm-omni` |
 | :--- | :--- | :--- |
 | **核心引擎抽象** | `Orchestrator` + `Stage` + `Connector` + `Processor`（对齐 `vLLM-Omni`） | **完全保持一致**，零破坏性重写 |
-| **代码规模** | ~2,966 行（仅第 1 类） | ~6,300–7,500 行（覆盖全部 5 类 + 可选教学并行） |
+| **代码规模** | ~2,966 行（仅第 1 类） | ~6,300–7,500 行（覆盖前 5 类 + 可选教学并行） |
 | **架构约束** | 靠人工文档约定 | **`tests/test_import_layers.py` AST 强制守护** |
 | **Agent 协作** | 靠对话临时说明上下文 | **仓库自带 `AGENTS.md` + `.agents/skills/` 标准化技能** |
 | **验证闭环** | 手动跑 `pytest` + 手动看日志 | **迷你权重 CPU 闭环 + `--base` 性能回退门禁 + HF 数值对齐** |
