@@ -12,12 +12,12 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 这是 nano 的学习分类。箭头表示能力之间的联系，具体接入进度见[开发路线图](./roadmap)。
 
-| 类别 | 架构范式 | 图中代表模型 | `nano-vllm-omni` 对应 Stage 拓扑 | 推荐 `nano` 单卡代表（5090 / L4） |
+| 类别 | 架构范式 | 图中代表模型 | `nano-vllm-omni` 对应 Stage 拓扑 | nano 学习目标 |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. 全模态语音/交互模型** | 多段 AR + 声码器 | Qwen-Omni、MiMo、StepFun、Mistral (Voxtral)、GLM (GLM-TTS) | `ARStage → ARStage → GenerationStage` | **`Qwen2.5-Omni-3B`**（已接入✅） |
-| **2. 纯图像扩散模型** | 2D DiT + 2D VAE | Qwen-Image、FLUX、Stable Diffusion 3、Ovis-Image、LongCat-Image、Hunyuan Image | `DiffusionStage (4D Latents)` | **`FLUX.2-klein` / `SD3.5-Medium` / `Qwen-Image`** |
+| **2. 纯图像扩散模型** | DiT + VAE | MiniMax-H3-Image、Qwen-Image、FLUX | `DiffusionStage` | [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image)（规划） |
 | **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（准备接入🚧） |
-| **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | **`BAGEL-7B-MoT`**（或轻量化 AR+DiT） |
+| **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | [BAGEL-7B-MoT](https://huggingface.co/ByteDance-Seed/BAGEL-7B-MoT)（规划） |
 | **5. AR-Diffusion** | Chunk 间自回归，Chunk 内扩散 | LingBot-World、Vidu-S3 | `CausalDiffusionStage` | [LingBot-World](./LingBot-World-model) / [Vidu-S3](./Vidu-S3/model) |
 | **6. VLA** | 视觉、语言与机器人状态 → 动作 | π0、π0.5、GR00T | π0.5 可参考单个 `DiffusionStage` | π0.5（规划） |
 
@@ -140,9 +140,9 @@ flowchart TB
 | **AR 子系统** (`stages/ar/*`: PagedKVCache, BlockManager, Scheduler, Runner) | ~1,120 | ~1,300 | 补充 Hybrid Mask / 跨 Stage KV 导出接口（供第 4 类 BAGEL 使用） |
 | **Diffusion 通用积木** (`stages/diffusion_stage.py` + 通用 `offload` / `teacache` / `cfg_utils`) | ~120 | ~550 | 抽取 2D/3D/World 共用的 Offload 管理器、CFG 助手、简易 TeaCache |
 | **模型 1：`Qwen2.5-Omni-3B`**（全模态语音） | ~876 | ~876 | 已完成 ✅ |
-| **模型 2：纯图像扩散代表**（如 `SD3.5` / `FLUX`） | 0 | ~450 | 复用 Diffusion 积木，仅写 `pipeline.py` + 极简 DiT + `engine.py` |
+| **模型 2：纯图像扩散代表**（`MiniMax-H3-Image`） | 0 | ~450 | 复用 Diffusion 积木，仅写 `pipeline.py` + 极简 DiT + `engine.py` |
 | **模型 3：`LingBot-Video-1.3B`**（3D 视频扩散） | 0 | ~600 | `pipeline.py` (~45) + `transformer.py` (~280) + `engine.py` (~260) |
-| **模型 4：统一 AR+Diffusion 代表**（如 `BAGEL`） | 0 | ~700 | `ARStage → DiffusionStage` 桥接 Processor + MoT 适配层 |
+| **模型 4：统一 AR+Diffusion 代表**（`BAGEL-7B-MoT`） | 0 | ~700 | `ARStage → DiffusionStage` 桥接 Processor + MoT 适配层 |
 | **模型 5：世界模型代表**（如 `LingBot-World` / 因果块视频） | 0 | ~750 | 相机位姿注入 + 因果块 KV Cache 滚动循环 + 流式 VAE |
 | **单卡全量合计（不含多卡并行）** | **2,966** | **~6,300 行** | **大约膨胀为现在的 2.1 倍** |
 | *（可选）教学级多卡并行模块*（CFG-P + Ulysses SP + 跨进程 IPC Connector） | 0 | *+700 ~ 1,200* | 按需叠加，保持单文件可读 |

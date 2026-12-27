@@ -15,9 +15,9 @@ flowchart TB
     CA --> W["05 · 交互式世界模型<br/>LingBot-World 2.0<br/>模型适配中"]
     CA -.-> VS["05 · AR-Diffusion<br/>Vidu-S3 Editing Mini"]
     DIF -.-> PI["06 · VLA<br/>π0.5 · 规划"]
-    AR -.-> B["04 · 理解与生成<br/>BAGEL"]
+    AR -.-> B["04 · 理解与生成<br/>BAGEL-7B-MoT<br/>跨 Stage KV Transfer"]
     DIF -.-> B
-    DIF -.-> I["02 · 图像扩散<br/>SD3.5-Medium / FLUX"]
+    DIF -.-> I["02 · 图像扩散<br/>MiniMax-H3-Image<br/>文生图与图像编辑"]
     classDef core fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
     classDef done fill:#dcfce7,stroke:#86b99a,color:#14532d
     classDef active fill:#fef3c7,stroke:#d4af61,color:#78350f

@@ -9,7 +9,9 @@ const source = encodeURIComponent(`flowchart TB
     N --> C6["Category 6<br/>VLA"]
 
     C1 --> Q["Qwen2.5-Omni"]
+    C2 --> H3["MiniMax-H3-Image"]
     C3 --> LV["LingBot-Video"]
+    C4 --> B["BAGEL-7B-MoT"]
     C5 --> LW["LingBot-World"]
     C5 --> VS["Vidu-S3"]
     C6 --> PI["π0.5"]
@@ -20,6 +22,8 @@ const source = encodeURIComponent(`flowchart TB
     style Q fill:#e4f3ed,color:#205440
     style LV fill:#fff1d6,color:#795313
     style LW fill:#fff1d6,color:#795313
+    style H3 fill:#e8edfa,color:#24385d
+    style B fill:#e8edfa,color:#24385d
     style VS fill:#e8edfa,color:#24385d
     style PI fill:#e8edfa,color:#24385d
     style DZ fill:#e8edfa,color:#24385d`)
