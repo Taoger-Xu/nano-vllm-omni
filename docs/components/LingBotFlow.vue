@@ -124,7 +124,7 @@ if (kind === 'chunks') {
   height=843
   caption='单层 Transformer · 右侧虚线保留残差输入。时间调制还为自注意力和 FFN 提供残差门控。'
   const ys=[32,108,170,232,294,356,418,480,542,604,666,728,803]
-  const names=['Hidden States|B × 4680 × 5120','Norm + Time Modulation','Q / K / V Projection','QK Norm + 3D RoPE','Causal Self-Attention','门控残差  ⊕','Camera Condition Injection','Norm + Cross-Attention','残差  ⊕','Norm + Time Modulation','FFN|5120 → 13824 → 5120','门控残差  ⊕','下一层 / 输出投影']
+  const names=['Hidden States|1 × 4680 × 5120','Norm + Time Modulation','Q / K / V Projection','QK Norm + 3D RoPE','Causal Self-Attention','门控残差  ⊕','Camera Condition Injection','Norm + Cross-Attention','残差  ⊕','Norm + Time Modulation','FFN|5120 → 13824 → 5120','门控残差  ⊕','下一层 / 输出投影']
   names.forEach((s,i)=>node(359,ys[i],250,s,[4,7,10].includes(i)?'main':[5,8,11].includes(i)?'cache':'plain'))
   chain(359,ys)
   node(111,32,192,'Timestep Embedding','input')
