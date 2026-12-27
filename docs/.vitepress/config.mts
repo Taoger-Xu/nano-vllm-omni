@@ -81,9 +81,10 @@ export default defineConfig({
         items: modelGuides.map(group => ({ ...group, collapsed: false })),
       },
       {
-        text: '三、演进规划',
+        text: '三、开发与规划',
         collapsed: false,
         items: [
+          { text: '文档开发规范', link: '/documentation-guide' },
           { text: '项目路线图（Roadmap）', link: '/roadmap' },
         ],
       },

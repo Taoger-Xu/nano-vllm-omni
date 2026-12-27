@@ -5,7 +5,7 @@ description: 从 Config、Session 到 Causal DiT、DMD 和 Streaming VAE，分�
 
 # LingBot-World 2.0 接入实战
 
-**目标**　用 CPU Mini Model 跑通一次 33 帧请求。当前已完成 Config、Model State 和 Patch Embedding，下一步接入 Timestep 与文本条件。
+**目标**　用 CPU Mini Model 跑通一次 33 RGB Frame请求。已在 Mini 测试中验证从 Session 绑定到 Self-Attention 的 KV 读写。完整 DiT、采样与解码仍待接入。
 
 ## 接入顺序 {#pipeline-integration}
 
@@ -27,7 +27,7 @@ flowchart TB
 
 ## 01 · Config：声明 KV 规格 {#pipeline-config}
 
-`models/lingbot_world/config.py` · 模型结构决定每层 KV 的形状，运行分辨率决定 Token 数，输出帧数决定 Session 容量。
+`models/lingbot_world/config.py` · 模型结构决定每层 KV 的形状，运行分辨率决定 Token 数，RGB Frame 数决定 Session 容量。
 
 ```mermaid
 flowchart TB
@@ -54,8 +54,8 @@ flowchart TB
     L --> P["Patch · 30 × 52"]
     P --> T["1,560 Tokens / Latent Frame"]
     T --> C["3 Latent Frames<br/>4,680 Tokens / Chunk"]
-    A["33 帧 → 9 Latent Frames"] --> X["3 Chunks"]
-    B["69 帧 → 18 Latent Frames"] --> Y["6 Chunks"]
+    A["33 RGB Frame → 9 Latent Frames"] --> X["3 Chunks"]
+    B["69 RGB Frame → 18 Latent Frames"] --> Y["6 Chunks"]
     C --> K1["14,040 Tokens"]
     X --> K1
     C --> K2["28,080 Tokens"]
@@ -160,18 +160,120 @@ flowchart TB
 
 [Patch Embedding 维度图](./LingBot-World-model#patch) · `embed_patches()` 只接收完整 Chunk。用非方形网格逐 Patch 对照，验证 Token 顺序和 KV Spec。
 
-### 3.2 后续前向路径 · 计划
+### 3.2 Timestep 与 Text Embedding · 已实现
 
-| 实现顺序 | Mini 测试检查点 |
+```mermaid
+flowchart TB
+    T["Timestep · B"] --> F["按 Latent Frame 展开 · B × 3"]
+    F --> S["Sinusoidal · B × 3 × 32"]
+    S --> E["Time MLP · B × 3 × 128"]
+    E -.-> H["Output Head"]
+    E --> M["Time Projection · B × 3 × 6 × 128"]
+    M -.-> B["Block 调制"]
+    P["Prompt Embeddings · B × L × 64"] --> X["Text MLP · B × L × 128"]
+    X -.-> C["Cross-Attention"]
+    style E fill:#e8edfa,color:#24385d
+    style M fill:#fff1d6,color:#795313
+    style X fill:#e4f3ed,color:#205440
+```
+
+图中使用 Mini 维度，虚线表示待接入的计算。每次 Probe 和 Clean Forward 调用 `embed_timestep()`，相位用 FP64 计算，时间投影用 FP32。固定 Prompt 的 `embed_text()` 结果可在同一请求内复用。参见 [14B 时间分支](./LingBot-World-model#timestep)。
+
+### 3.3 Causal Self-Attention · 当前 Chunk 能看到哪些 Token？
+
+以 14B 的 Chunk 1 为例。当前 Chunk 提供 4,680 个 Query，每个 Query 可以访问 Chunk 0 和 Chunk 1 合计 9,360 个位置。
+
+```mermaid
+flowchart TB
+    X["Hidden States<br/>1 × 4680 × 5120"] --> QK["Q、K Projection → RMSNorm"]
+    X --> V["V Projection → Split Heads"]
+    QK --> R["Split Heads → 3D RoPE<br/>1 × 4680 × 40 × 128"]
+    R -->|Q| A["Self-Attention"]
+    R -->|K| KV["可见 K、V<br/>历史 4680 + 当前 4680"]
+    V --> KV
+    H["cache.read(layer_idx)<br/>Chunk 0"] --> KV
+    KV --> A
+    A --> O["Merge Heads → Output Projection<br/>1 × 4680 × 5120"]
+    class X,R,A focus
+    class H,KV history
+```
+
+因果边界由可见的 KV 决定。同一 Chunk 内允许双向注意力，因此 SDPA 使用 `is_causal=False`。历史超过窗口时保留 Sink 和最近的历史，详见[可见窗口与物理容量](./LingBot-World#memory)。
+
+Mini 测试中每层 Q、K、V 的形状均为 `[1,48,4,32]`。对照[模型篇的 Self-Attention](./LingBot-World-model#attention)可查看完整维度推导。
+
+### 3.4 ForwardContext · 一次 Forward 共享哪些信息？ {#forward-context}
+
+[Runtime Binding](./LingBot-World#kv-binding-scope) 决定当前 Step 使用哪个请求的 KV。即使请求没变，同一个 Step 内也可能先只读历史，再写入新的 KV。Transformer 在每次 Forward 入口统一决定读写模式。
+
+```mermaid
+flowchart TB
+    R["ARDiffusionModelRunner"] --> S["ARDiffusionSession"]
+    S --> M["model_state"]
+    S --> K["kv_state"]
+    M -->|显式参数| P["Pipeline.denoise_step"]
+    K -->|Runtime Binding| B["Pipeline._kv_state"]
+    P --> F["transformer.forward_context"]
+    B --> F
+    F --> C["LingBotWorldForwardContext"]
+    C --> T["timestep<br/>Time Embedding"]
+    C --> E["rotary_emb<br/>旋转 Q、K"]
+    C --> H["cache<br/>按 layer_idx 读取历史"]
+    C --> U["update_cache<br/>是否写入 Pending KV"]
+    class S,F focus
+    class H,K,B history
+    style C fill:#fff1d6,color:#795313
+```
+
+进入 Forward 时，先核对请求 ID、Chunk 序号、Latent 网格和 KV 规格。Chunk 1 开始时，`committed_chunks = 1`，`committed_frames = 3`。从 3 开始生成位置 3、4、5 的 RoPE，供本次 Forward 的全部 40 层复用。
+
+```python
+# Pipeline 调用示意，省略其他 Block 运算
+with transformer.forward_context(state, self._kv_state) as ctx:
+    t = torch.tensor(ctx.timestep, device=state.latents.device)
+    time, modulation = transformer.embed_timestep(t, batch_size=1)
+    for layer_idx, block in enumerate(blocks):
+        x = ctx.attend(block.self_attn, x, layer_idx)
+```
+
+`ctx.attend()` 将位置编码、Cache 和读写模式传给每层 Self-Attention。每层用自己的 `layer_idx` 访问 KV。
+
+#### 最后一个 Step 为什么有两次 Forward？ {#clean-forward}
+
+第四次 Probe 的 K、V 来自更新前的 Latent。DMD 更新后才得到 Clean Latent，需要再执行一次 Forward 才能得到对应的历史 KV。
+
+```mermaid
+flowchart TB
+    B["Runner 绑定 Session A · Chunk 1 / Step 3"]
+    subgraph Step["同一次 Runtime Binding"]
+        P["Context 1 · Probe 4<br/>update_cache = False"] --> D["DMD 更新 Latent → advance_step"]
+        D --> C["Context 2 · Clean Forward<br/>timestep = 0 · update_cache = True"]
+        C --> W["begin_chunk → 各层 write_layer"]
+        W -->|全层完成| OK["commit_chunk<br/>4680 → 9360 Tokens"]
+        W -->|异常或缺层| ERR["discard_chunk<br/>保留原提交边界"]
+    end
+    B --> P
+    OK --> V["Streaming Decode"] --> U["Runner 解绑"]
+    ERR --> U
+    class B,P,U focus
+    class OK,V history
+    style C fill:#fff1d6,color:#795313
+```
+
+是否进入 Clean Forward 取决于 `step_in_chunk == len(timesteps)`。即使 Probe 的 Timestep 为 0，它仍然只读历史。异常退出时 Runner 解绑并清理失败的 Session。
+
+[上游 Transformer](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/transformer.py) 使用 `update_cache` 控制写入。nano 将该标志封装进 ForwardContext。`tests/test_lingbot_world_binding.py` 用两个 Session 和两层 Self-Attention 验证绑定路径。图中的完整 DMD 采样与解码仍待接入。
+
+### 3.5 其余前向路径 · 计划
+
+| 组件 | Mini 测试检查点 |
 |---|---|
-| [Timestep Embedding](./LingBot-World-model#timestep) | 时间向量 `[B,3,128]`，调制参数 `[B,3,6,128]` |
-| [3D RoPE 与 Self-Attention](./LingBot-World-model#attention) | 每层 Q、K、V 各为 `[B,48,4,32]`，Probe 保持历史长度不变 |
 | [Cross-Attention 与 FFN](./LingBot-World-model#conditions) | 两层 Block 均保持 `[B,48,128]` |
 | [Output Head](./LingBot-World-model#head) | Prediction 与输入 Latent 同形，均为 `[B,16,3,8,8]` |
 
 ## 04 · Camera Processor：注入当前动作 {#camera}
 
-**计划**　先实现 Offline Replay。固定 Prompt、首帧和 Seed，只修改 Chunk 2 的动作。
+**计划**　先实现 Offline Replay。固定 Prompt、初始图像和 Seed，只修改 Chunk 2 的动作。
 
 用[相机调制](./LingBot-World-model#conditions)检查条件注入。预期前两个 Chunk 保持一致，第三个 Chunk 的预测发生变化。
 
@@ -200,9 +302,9 @@ flowchart TB
 
 ## 06 · Streaming VAE：连续解码 {#streaming-vae}
 
-**计划**　每次解码 3 个 Latent Frame。首个 Chunk 单独处理首帧，后续 Chunk 复用同一请求的 VAE Cache。
+**计划**　每次解码 3 个 Latent Frame。首个 Chunk 单独处理第一个 RGB Frame，后续 Chunk 复用同一请求的 VAE Cache。
 
-按[解码时序](./LingBot-World-model#streaming-vae)断言三次返回 9、12、12 帧，再检查新请求的 VAE Cache 为空。
+按[解码时序](./LingBot-World-model#streaming-vae)断言三次返回 9、12、12 RGB Frame，再检查新请求的 VAE Cache 为空。
 
 ## 07 · Pipeline：实现 Runner 的执行契约 {#pipeline}
 
@@ -231,15 +333,15 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    U["LingBotWorldRequest<br/>首帧 · Prompt · Seed · 33 帧"] --> E["LingBotWorldEngine"]
+    U["LingBotWorldRequest<br/>初始图像 · Prompt · Seed · 33 RGB Frame"] --> E["LingBotWorldEngine"]
     E --> M["3 Chunks · 每个 Chunk 4 Steps"]
     M --> O["Orchestrator"]
     O --> S["CausalDiffusionStage"]
     S --> R["ARDiffusionEngine → Runner"]
     R --> P["LingBotWorldPipeline"]
     P --> V["StagePayload · Video Chunk"]
-    V --> ST["stream · 9 / 12 / 12 帧"]
-    V --> G["generate · 33 帧"]
+    V --> ST["stream · 9 / 12 / 12 RGB Frame"]
+    V --> G["generate · 33 RGB Frame"]
     class E,S,P focus
     class ST,G history
 ```

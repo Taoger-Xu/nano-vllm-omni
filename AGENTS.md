@@ -8,6 +8,10 @@
 - **核心抽象 100% 对齐 `vLLM-Omni`**：`Orchestrator` + `ARStage` / `DiffusionStage` / `GenerationStage` + `Connector` + `StageInputProcessor` + `StagePayload`。
 - **代码风格**：全仓保持紧凑（~3K–7K 行纯 Python）、零隐式注册表魔法、**所有 docstring 与注释必须使用中文**。
 
+## 模型接入文档
+
+所有模型接入均须先阅读[文档开发规范](docs/documentation-guide.md)，按抽象层次组织为模型架构、推理框架设计、接入实战、高级特性。开发进度归入路线图。
+
 ## 常用命令
 
 ```bash

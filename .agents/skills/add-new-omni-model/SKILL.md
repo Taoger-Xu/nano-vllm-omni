@@ -5,6 +5,10 @@ description: 按照 nano-vllm-omni 的 Agent-Native 规范，接入第 1~5 类�
 
 # 新增全模态 / 扩散模型标准 SOP
 
+## 模型接入文档
+
+所有模型接入均须先阅读[文档开发规范](../../../docs/documentation-guide.md)，按抽象层次组织为模型架构、推理框架设计、接入实战、高级特性。开发进度归入路线图。
+
 ## 1. 明确所属分类与 Stage 拓扑
 先对照 `docs/model_landscape_and_agent_native.md` 确认目标模型属于哪一类：
 - **Category 1（语音/交互）**：`ARStage -> ARStage -> GenStage`
