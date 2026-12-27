@@ -534,7 +534,7 @@ export function drawDesign(kind, { node, wire, label, group, chain }) {
       return [620,'LingBotDMDBlockRunner 的三个操作。只有最后一条路径推进已提交的历史位置。']
     case 'vae':
       for (const [i,y] of [32,146,260].entries()) {
-        row(y,['Chunk '+i+' Latent','WanStreamingDecoder',i?'12 帧':'9 帧'])
+        row(y,['Chunk '+i+' Latent','WanStreamingDecoder',i?'12 RGB Frames':'9 RGB Frames'])
         wire('M213 '+y+' H229'); wire('M431 '+y+' H447')
         if (i<2) {
           node(330,y+57,188,'Temporal Cache '+i,'cache',30)

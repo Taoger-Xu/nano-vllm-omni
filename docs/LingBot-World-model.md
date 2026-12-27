@@ -10,7 +10,33 @@ import WorldFigure from './components/WorldFigure.vue'
 
 # LingBot-World 2.0 Causal Fast
 
-**Chunk 间自回归，Chunk 内执行扩散。** 每个 Chunk 包含 3 个 Latent Frame。先跟踪 Chunk 1 的一次 Forward，再看同一个模型如何连续生成 33 帧。
+**Chunk 间自回归，Chunk 内执行扩散。** 本文以生成 33 个 RGB Frame 的请求为例。DiT 依次生成 3 个 Chunk，每个 Chunk 包含 3 个 Latent Frame。Streaming VAE 在每个 Chunk 完成后解码，依次输出 9、12、12 个 RGB Frame。
+
+```mermaid
+flowchart TB
+    subgraph Latent["Latent Space · 9 Latent Frames"]
+        C0["Chunk 0<br/>3 Latent Frames"]
+        C1["Chunk 1<br/>3 Latent Frames"]
+        C2["Chunk 2<br/>3 Latent Frames"]
+    end
+    C0 --> V0["Streaming VAE"]
+    C1 --> V1["Streaming VAE"]
+    C2 --> V2["Streaming VAE"]
+    V0 --> F0["9 RGB Frames"]
+    V1 --> F1["12 RGB Frames"]
+    V2 --> F2["12 RGB Frames"]
+    F0 --> OUT["output.mp4<br/>33 RGB Frames"]
+    F1 --> OUT
+    F2 --> OUT
+    style C0 fill:#e8edfa,color:#24385d
+    style C1 fill:#e8edfa,color:#24385d
+    style C2 fill:#e8edfa,color:#24385d
+    style OUT fill:#e4f3ed,color:#205440
+```
+
+**为什么 Chunk 0 只输出 9 个 RGB Frame？** Wan VAE 的时间压缩倍率为 4。第一个 Latent Frame 对应 1 个 RGB Frame，此后每个 Latent Frame 对应 4 个 RGB Frame。因此 Chunk 0 输出 `1 + 2 × 4 = 9` 个 RGB Frame，整个请求输出 `1 + (9 − 1) × 4 = 33` 个 RGB Frame。
+
+先跟踪 Chunk 1 的一次 Transformer Forward，再看整个请求如何生成视频。
 
 ## 1. 模型概览 {#architecture}
 
@@ -21,14 +47,14 @@ flowchart TB
     I["demo.png · 480 × 832"] --> M["LingBot-World 2.0<br/>Causal Fast"]
     T["阳光穿过森林，一条道路向远处延伸"] --> M
     A["Static → Forward → Turn Right"] --> M
-    M --> V["output.mp4 · 33 Frames"]
+    M --> V["output.mp4 · 33 RGB Frames"]
     class M focus
     class V history
 ```
 
 ### 1.2 模型整体架构
 
-Chunk 1 对应相机前进的 12 帧。此时 Chunk 0 已生成，当前 Latent 仍带有噪声。一次去噪前向（Probe）根据以下五类输入预测当前 Chunk 的更新方向。
+Chunk 1 对应相机前进的 12 个 RGB Frame。此时 Chunk 0 已生成，当前 Latent 仍带有噪声。一次去噪前向（Probe）根据以下五类输入预测当前 Chunk 的更新方向。
 
 | 输入 | 需要解决的问题 | 对应组件 |
 |---|---|---|
@@ -42,7 +68,7 @@ Chunk 1 对应相机前进的 12 帧。此时 Chunk 0 已生成，当前 Latent 
 
 ### 1.3 模型核心参数
 
-以 [14B Checkpoint](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json) 的单卡路径为例。本例只生成一条视频，Batch Size 为 1。视频张量按 `[Batch, Channel, Frame, Height, Width]` 排列。
+以 [14B Checkpoint](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json) 的单卡路径为例。本例只生成一条视频，Batch Size 为 1。视频张量按 `[Batch, Channel, Time, Height, Width]` 排列。DiT 的时间轴计数单位为 Latent Frame，解码视频的时间轴计数单位为 RGB Frame。
 
 | 参数 | 14B Causal Fast |
 |---|---|
@@ -53,7 +79,7 @@ Chunk 1 对应相机前进的 12 帧。此时 Chunk 0 已生成，当前 Latent 
 | Patch Size | 1 × 2 × 2 |
 | Input Channels / Output Channels | 36 / 16 |
 | Latent Frames Per Chunk | 3 |
-| 本例 Tokens Per Frame / Chunk | 1560 / 4680 |
+| 本例 Tokens Per Latent Frame / Chunk | 1560 / 4680 |
 
 ## 2. Input Embedding {#embeddings}
 
@@ -80,14 +106,14 @@ flowchart TB
 
 ### 2.1 Patch Embedding {#patch}
 
-**Wan VAE Encoder · 首帧条件**
+**Wan VAE Encoder · 初始 RGB Frame 条件**
 
-33 帧对应 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。首帧提供图像信息，其余位置用零帧构造条件。空间压缩 8 倍后，高宽为 `60 × 104`。
+33 个 RGB Frame 对应 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。第一个 RGB Frame 提供图像信息，其余位置用全零 RGB Frame构造条件。空间压缩 8 倍后，高宽为 `60 × 104`。
 
 ```mermaid
 flowchart TB
     I["demo.png · RGB<br/>1 × 3 × 1 × 480 × 832"] --> E["Wan VAE Encoder<br/>跨 Chunk 保留编码状态"]
-    Z["后续位置 · 零帧"] --> E
+    Z["后续位置 · 全零 RGB Frame"] --> E
     E --> L["每个 Chunk 的 Image Latent<br/>1 × 16 × 3 × 60 × 104"]
     M["Temporal Mask<br/>1 × 4 × 3 × 60 × 104"] --> C["Image Condition<br/>1 × 20 × 3 × 60 × 104"]
     L --> C
@@ -115,7 +141,7 @@ flowchart TB
 
 每个 Patch 覆盖同一 Latent Frame 的 2 × 2 个位置，将 `36 × 1 × 2 × 2 = 144` 个数投影成 5120 维向量。
 
-每帧有 `30 × 52 = 1560` 个 Token。展平顺序为时间、行、列，列变化最快。文本和相机条件走独立分支。
+每个 Latent Frame 有 `30 × 52 = 1560` 个 Token。展平顺序为时间、行、列，列变化最快。文本和相机条件走独立分支。
 
 ### 2.2 Timestep Embedding {#timestep}
 
@@ -136,7 +162,7 @@ flowchart TB
     class U,A history
 ```
 
-**Sinusoidal Embedding** 用 128 个频率编码同一个时间值。上游以 FP64 计算相位，随后转为 FP32 运行两个时间投影模块。Time MLP 的结果恢复帧轴后，分别送往 Output Head 和 Time Projection。
+**Sinusoidal Embedding** 用 128 个频率编码同一个时间值。上游以 FP64 计算相位，随后转为 FP32 运行两个时间投影模块。Time MLP 的结果恢复 Latent Frame 维度后，分别送往 Output Head 和 Time Projection。
 
 ### 2.3 Text Embedding
 
@@ -188,7 +214,7 @@ flowchart TB
 
 ### 3.2 Time Modulation
 
-[每层](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/transformer.py#L860-L874)将自己的可学习参数与 Time Projection 相加，再拆成两组 Shift、Scale、Gate。每个向量在同一帧的 1560 个 Token 上共享。
+[每层](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/transformer.py#L860-L874)将自己的可学习参数与 Time Projection 相加，再拆成两组 Shift、Scale、Gate。每个向量在同一个 Latent Frame的 1560 个 Token 上共享。
 
 ```mermaid
 flowchart TB
@@ -230,7 +256,7 @@ flowchart TB
 
 ### 3.4 3D RoPE
 
-Chunk 1 的时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。以展平索引 1560 为例，它是当前 Chunk 第二帧的第一个 Patch，坐标为 `(4, 0, 0)`。
+Chunk 1 的时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。以展平索引 1560 为例，它是当前 Chunk 第二个 Latent Frame的第一个 Patch，坐标为 `(4, 0, 0)`。
 
 3D RoPE 按三个坐标旋转 Q、K 的对应通道，形状仍为 `[1,4680,40,128]`。同一 Chunk 的四次 Probe 共用这些位置，变化的是扩散 Timestep。
 
@@ -253,7 +279,7 @@ Chunk 1 的时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。�
 
 ### 3.6 Camera Modulation {#conditions}
 
-每层从相机特征生成自己的 Scale 和 Shift。Time Modulation 在一帧内共享参数，Camera Modulation 逐 Token 调整 Self-Attention 的残差输出。
+每层从相机特征生成自己的 Scale 和 Shift。Time Modulation 在同一个 Latent Frame 内共享参数，Camera Modulation 逐 Token 调整 Self-Attention 的残差输出。
 
 ```mermaid
 flowchart TB
@@ -340,7 +366,7 @@ flowchart TB
 flowchart TB
     X["Noisy Latent + Image Condition<br/>1 × 36 × 3 × 60 × 104"] --> P["Patch Embedding<br/>Conv3d → Flatten"]
     P --> H["Video Hidden States<br/>1 × 4680 × 5120"]
-    T["Timestep · 1 个值"] --> S["逐帧展开 → Sinusoidal<br/>1 × 3 × 256"]
+    T["Timestep · 1 个值"] --> S["按 Latent Frame 展开 → Sinusoidal<br/>1 × 3 × 256"]
     S --> E["Time Embedding<br/>1 × 3 × 5120"]
     E --> M["Time Projection<br/>1 × 3 × 6 × 5120"]
     U["UMT5 输出<br/>1 × 512 × 4096"] --> TX["Text Embedding<br/>Linear → GELU → Linear"]
@@ -383,7 +409,7 @@ def forward(latent, image, t, prompt_embeds, camera, history, positions):
 | 视频时间 | Latent Frame 3、4、5 | 3D RoPE 的时间位置与相机轨迹 |
 | 扩散时间 | 4 次 Probe 各取一个 Timestep，Clean Forward 用 0 | 本次前向的去噪条件 |
 
-同一个 Chunk 的四次预测都在更新同一组 3 个 Latent Frame。**3 是帧维度，4 是调用次数。**
+同一个 Chunk 的四次预测都在更新同一组 3 个 Latent Frame。**3 是 Latent Frame 数量，4 是调用次数。**
 
 ### 5.2 Chunk 内扩散
 
@@ -420,7 +446,7 @@ flowchart TB
 
 ### 5.5 History KV 与 Sliding Window
 
-本例只有 9 个 Latent Frame，全部落在默认的 18 帧窗口内。更长的请求保留开头 9 帧作为 Attention Sink，其余 9 帧留给近期历史与当前 Chunk。
+本例只有 9 个 Latent Frame，全部落在默认的 18 个 Latent Frame 的窗口内。更长的请求保留开头 9 个 Latent Frame 作为 Attention Sink，其余 9 个 Latent Frame 留给近期历史与当前 Chunk。
 
 | 当前 Chunk | Sink | 近期历史 | 当前输入 |
 |---|---|---|---|
@@ -433,7 +459,7 @@ flowchart TB
 
 ### 6.1 Offline Replay
 
-**Offline Replay 示例**　以森林道路的 `demo.png` 为首帧，预设三个 Chunk 的相机动作依次为静止、前进、右转。图中的 `output.mp4` 表示预期输出。
+**Offline Replay 示例**　将森林道路的 `demo.png` 作为第一个 RGB Frame，预设三个 Chunk 的相机动作依次为静止、前进、右转。图中的 `output.mp4` 表示预期输出。
 
 ```mermaid
 flowchart TB
@@ -448,15 +474,15 @@ flowchart TB
     IC --> M["LingBot-World 2.0"]
     TC --> M
     CC --> M
-    M --> V["output.mp4<br/>33 Frames"]
+    M --> V["output.mp4<br/>33 RGB Frames"]
 
     class M focus
     class V history
 ```
 
-### 6.2 Chunk 与 Frame 的对应关系
+### 6.2 Chunk、Latent Frame 与 RGB Frame 的对应关系
 
-| Chunk | 相机动作 | Latent Frame 索引 | 输出帧索引 | 本次前向可读的历史 Token |
+| Chunk | 相机动作 | Latent Frame 索引 | RGB Frame 索引 | 本次前向可读的历史 Token |
 |---|---|---|---|---:|
 | 0 | Static · 静止 | 0–2 | 0–8 | 0 |
 | **1** | **Forward · 前进** | **3–5** | **9–20** | **4,680** |
@@ -468,10 +494,10 @@ flowchart TB
     E --> A["Chunk 0 · Static"]
     A -->|"History KV"| B["Chunk 1 · Forward"]
     B -->|"History KV"| C["Chunk 2 · Turn Right"]
-    A --> F["9 Frames"]
-    B --> G["12 Frames"]
-    C --> H["12 Frames"]
-    F --> O["output.mp4 · 33 Frames"]
+    A --> F["9 RGB Frames"]
+    B --> G["12 RGB Frames"]
+    C --> H["12 RGB Frames"]
+    F --> O["output.mp4 · 33 RGB Frames"]
     G --> O
     H --> O
     class E focus
@@ -508,13 +534,13 @@ for i, action in enumerate(request.camera_actions):
 
 <LingBotFlow kind="vae" />
 
-| 动作 | Clean Latent | RGB 输出（按 NCTHW 表示） |
+| 动作 | Clean Latent | RGB Frame 序列（NCTHW） |
 |---|---|---|
 | Static | `[1,16,3,60,104]` | `[1,3,9,480,832]` |
 | Forward | `[1,16,3,60,104]` | `[1,3,12,480,832]` |
 | Turn Right | `[1,16,3,60,104]` | `[1,3,12,480,832]` |
 
-首个 Latent Frame 还原首帧，此后每个还原 4 帧。沿时间轴拼接得到 `[1,3,33,480,832]`，按帧编码为 `output.mp4`。
+将三个 Chunk 的 RGB Frame 沿时间轴拼接得到 `[1,3,33,480,832]`，编码为 `output.mp4`。
 
 ### 逐步演示 {#demo}
 

@@ -15,7 +15,7 @@ const chain = (x,ys) => ys.slice(1).forEach((y,i)=>wire('M'+x+' '+(ys[i]+20)+' V
 let height, caption, width = 660
 if (kind === 'chunks') {
   height = 424
-  caption = '横向看 AR，纵向看 Diffusion。每列的 3 个 Latent Frame 同步更新，只有最终的 Clean KV 会传给后续 Chunk。'
+  caption = '横向看 AR，纵向看 Diffusion。F 表示 Latent Frame 索引。每列的 3 个 Latent Frame 同步更新，只有最终的 Clean KV 会传给后续 Chunk。'
   label(330,19,'视频时间 →  每次推进 3 个 Latent Frame','main')
   for (let i=0; i<3; i++) {
     const x=128+213*i
@@ -29,7 +29,7 @@ if (kind === 'chunks') {
     }
     node(x,341,156,'Clean KV Commit','cache',30)
     wire('M'+x+' 321 V326','cache')
-    node(x,401,177,i===0?'9 帧':'12 帧','plain',34)
+    node(x,401,177,i===0?'9 RGB Frames':'12 RGB Frames','plain',34)
     wire('M'+x+' 356 V384')
     if (i<2) wire('M'+(x+78)+' 341 H'+(x+106)+' V56 H'+(x+120),'cache')
   }
@@ -185,7 +185,7 @@ if (kind === 'chunks') {
     wire('M'+x+' 231 V261')
     if (i<2) wire('M'+(x+89)+' 281 h20 V155 H'+(x+147),'cache')
     node(x,337,178,'Streaming VAE')
-    node(x,392,178,'输出帧 '+frames,'main',34)
+    node(x,392,178,'RGB Frame '+frames,'main',34)
     wire('M'+x+' 301 V317'); wire('M'+x+' 357 V375')
   }
 }

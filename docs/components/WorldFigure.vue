@@ -74,9 +74,9 @@ const frames = [0, 9, 21, 33]
         </span>
       </div>
       <div aria-live="polite">
-        <strong>历史 KV 已提交 {{ block }} 个 Chunk · 已输出 {{ frames[block] }} 帧</strong>
+        <strong>历史 KV 已提交 {{ block }} 个 Chunk · 已输出 {{ frames[block] }} 个 RGB Frame</strong>
         <div v-if="block === 3">3 个 Chunk 全部完成，长请求结束。</div>
-        <div v-else>下一步执行{{ phase === 4 ? '干净 KV 写回和解码，输出 ' + (block ? 12 : 9) + ' 帧' : 'Chunk ' + block + ' 的第 ' + (phase + 1) + ' 次去噪，历史保持不变' }}。</div>
+        <div v-else>下一步执行{{ phase === 4 ? '干净 KV 写回和解码，输出 ' + (block ? 12 : 9) + ' 个 RGB Frame' : 'Chunk ' + block + ' 的第 ' + (phase + 1) + ' 次去噪，历史保持不变' }}。</div>
       </div>
       <div class="buttons">
         <button :disabled="!step" @click="step = 0">重置</button>
