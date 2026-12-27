@@ -10,42 +10,25 @@ import WorldFigure from './components/WorldFigure.vue'
 
 # LingBot-World 2.0 Causal Fast
 
-给定首帧、Prompt 和相机动作，模型每次生成一个 Chunk。**Chunk 内执行扩散，Chunk 间通过历史 KV 自回归。**
+**Chunk 间自回归，Chunk 内执行扩散。** 每个 Chunk 包含 3 个 Latent Frame。先跟踪 Chunk 1 的一次 Forward，再看同一个模型如何连续生成 33 帧。
 
-**Offline Replay 示例**　以森林道路的 `demo.png` 为首帧，预设三个 Chunk 的相机动作依次为静止、前进、右转。图中的 `output.mp4` 表示预期输出。
+## 1. 模型概览 {#architecture}
+
+### 1.1 输入与输出
 
 ```mermaid
 flowchart TB
-    I["demo.png<br/>480 × 832"] --> VE["Wan VAE Encoder"]
-    T["Text Prompt<br/>森林道路与阳光"] --> TE["UMT5 Text Encoder"]
-    A["Camera Actions<br/>Static → Forward → Turn Right"] --> CP["Camera Processor"]
-
-    VE --> IC["Image Condition"]
-    TE --> TC["Text Condition"]
-    CP --> CC["Camera Condition"]
-
-    IC --> M["LingBot-World 2.0"]
-    TC --> M
-    CC --> M
-    M --> V["output.mp4<br/>33 Frames"]
-
+    I["demo.png · 480 × 832"] --> M["LingBot-World 2.0<br/>Causal Fast"]
+    T["阳光穿过森林，一条道路向远处延伸"] --> M
+    A["Static → Forward → Turn Right"] --> M
+    M --> V["output.mp4 · 33 Frames"]
     class M focus
     class V history
 ```
 
-以 [14B Checkpoint](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json) 的单卡路径为例。本例只生成一条视频，Batch Size 为 1。视频张量按 `[Batch, Channel, Frame, Height, Width]` 排列。
+### 1.2 模型整体架构
 
-| Chunk | 相机动作 | Latent Frame 索引 | 输出帧索引 | 本次前向可读的历史 Token |
-|---|---|---|---|---:|
-| 0 | Static · 静止 | 0–2 | 0–8 | 0 |
-| **1** | **Forward · 前进** | **3–5** | **9–20** | **4,680** |
-| 2 | Turn Right · 右转 | 6–8 | 21–32 | 9,360 |
-
-下文跟踪 **Chunk 1 的一次 Probe**。相机沿森林道路前进，模型读取 Chunk 0 的历史，预测接下来 12 帧对应的 Latent。
-
-## 1. 模型架构 {#architecture}
-
-一次 Probe 需要五类输入。下表列出每类输入的作用和对应组件。
+Chunk 1 对应相机前进的 12 帧。此时 Chunk 0 已生成，当前 Latent 仍带有噪声。一次去噪前向（Probe）根据以下五类输入预测当前 Chunk 的更新方向。
 
 | 输入 | 需要解决的问题 | 对应组件 |
 |---|---|---|
@@ -57,73 +40,47 @@ flowchart TB
 
 <LingBotFlow kind="model" />
 
-### 三种 Embedding 如何进入 DiT？ {#embeddings}
+### 1.3 模型核心参数
 
-以 Chunk 1 为例，**Patch Embedding 决定要更新的 4680 个视频位置，Timestep Embedding 为每帧提供噪声水平信息，Text Embedding 提供每个位置可以查询的文本特征。**
+以 [14B Checkpoint](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json) 的单卡路径为例。本例只生成一条视频，Batch Size 为 1。视频张量按 `[Batch, Channel, Frame, Height, Width]` 排列。
+
+| 参数 | 14B Causal Fast |
+|---|---|
+| Transformer Layers / Attention Heads | 40 层，每层 40 个 Head |
+| Head Dimension / Hidden Size | 128 / 5120 |
+| FFN Dimension | 13824 |
+| Text Dimension / Frequency Dimension | 4096 / 256 |
+| Patch Size | 1 × 2 × 2 |
+| Input Channels / Output Channels | 36 / 16 |
+| Latent Frames Per Chunk | 3 |
+| 本例 Tokens Per Frame / Chunk | 1560 / 4680 |
+
+## 2. Input Embedding {#embeddings}
+
+视频、时间、文本和相机分别编码。只有视频 Token 沿 40 层主干持续更新，另外三路提供条件。
 
 ```mermaid
 flowchart TB
-    X["Noisy Latent + Image Condition<br/>1 × 36 × 3 × 60 × 104"] --> P["Patch Embedding<br/>Conv3d → Flatten"]
-    P --> H["Video Hidden States<br/>1 × 4680 × 5120"]
-    T["Timestep · 1 个值"] --> S["逐帧展开 → Sinusoidal<br/>1 × 3 × 256"]
-    S --> E["Time Embedding<br/>1 × 3 × 5120"]
+    V["Noisy Latent + Image Condition"] --> P["Patch Embedding<br/>1 × 4680 × 5120"]
+    T["Timestep"] --> E["Time Embedding<br/>1 × 3 × 5120"]
     E --> M["Time Projection<br/>1 × 3 × 6 × 5120"]
-    U["UMT5 输出<br/>1 × 512 × 4096"] --> TX["Text Embedding<br/>Linear → GELU → Linear"]
-    TX --> C["Text Condition<br/>1 × 512 × 5120"]
-    H --> B["Transformer Block × 40"]
-    M -->|"调制 Self-Attention 和 FFN"| B
-    C -->|"Cross-Attention 的 K、V 来源"| B
-    B --> O["Output Head"]
-    E -->|"调制输出层"| O
-    O --> Y["Unpatchify → Prediction<br/>1 × 16 × 3 × 60 × 104"]
-    class P,E,TX focus
-    class H,M,C history
+    Q["Prompt → UMT5"] --> X["Text Embedding<br/>1 × 512 × 5120"]
+    A["Camera Actions → Plücker Rays"] --> C["Camera Embedding<br/>1 × 4680 × 5120"]
+    P --> B["Transformer Block × 40"]
+    M --> B
+    X --> B
+    C --> B
+    B --> H["Output Head"]
+    E --> H
+    style P fill:#e8edfa,color:#24385d
+    style M fill:#fff1d6,color:#795313
+    style X fill:#e4f3ed,color:#205440
+    style C fill:#f0eafa,color:#513a78
 ```
 
-每次 Probe 都更新 Latent 和 Timestep。三个 Chunk 共用同一条 Prompt，因此文本投影和各层的文本 K、V 可以复用。图中省略了[相机调制](#conditions)和[历史 KV](#attention)。
+### 2.1 Patch Embedding {#patch}
 
-### 一次 Probe 的前向过程 {#probe-forward}
-
-下面用 nano 的方法名表示计算顺序。三个 `embed_*` 方法已实现，Block 和输出路径为伪代码。这里展开文本投影，省略缓存命中分支。
-
-```python
-def forward(model_state):
-    x = torch.cat([model_state.latents, model_state.image_condition], dim=1)
-    hidden_states = transformer.embed_patches(x)
-
-    timestep = torch.as_tensor(model_state.timestep, device=x.device)
-    time_embedding, modulation = transformer.embed_timestep(
-        timestep, batch_size=1
-    )
-    text_condition = transformer.embed_text(model_state.prompt_embeds)
-
-    # 每层通过 Runtime Binding 读取本层已提交的历史 KV。
-    for block in transformer.blocks:
-        hidden_states = block(
-            hidden_states, modulation, text_condition,
-            model_state.camera_condition,
-        )
-
-    patches = transformer.head(hidden_states, time_embedding)
-    return unpatchify(patches, grid=(3, 30, 52))
-```
-
-40 层 Block 依次更新同一组视频 Token。输出的 Prediction 交给 [DMD Scheduler](#chunk-forward) 更新 Latent，四次 Probe 期间可读的历史始终是 Chunk 0 的 4680 个 Token。
-
-### 两条时间轴 {#chunk-loops}
-
-<LingBotFlow kind="chunks" />
-
-| 轴 | 以 Chunk 1 为例 | 决定什么 |
-|---|---|---|
-| 视频时间 | Latent Frame 3、4、5 | 3D RoPE 的时间位置与相机轨迹 |
-| 扩散时间 | 4 次 Probe 各取一个 Timestep，Clean Forward 用 0 | 本次前向的去噪条件 |
-
-同一个 Chunk 的四次预测都在更新同一组 3 个 Latent Frame。**3 是帧维度，4 是调用次数。**
-
-## 2. 从 demo.png 到视频 Token {#patch}
-
-### Wan VAE Encoder · 首帧条件
+**Wan VAE Encoder · 首帧条件**
 
 33 帧对应 `1 + (33 − 1) / 4 = 9` 个 Latent Frame。首帧提供图像信息，其余位置用零帧构造条件。空间压缩 8 倍后，高宽为 `60 × 104`。
 
@@ -140,7 +97,7 @@ flowchart TB
 
 [Temporal Mask](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L1314-L1321) 只在 Chunk 0 的首个 Latent Frame 置 1。Chunk 1 的 Mask 全为 0，Image Condition 仍保留 20 个通道。
 
-### Patch Embedding · 切分当前 Chunk
+**Conv3d · 切分当前 Chunk**
 
 初始噪声覆盖整段视频，形状为 `[1,16,9,60,104]`。Chunk 1 取时间切片 `3:6`，与对应的 Image Condition 沿通道拼接。
 
@@ -160,9 +117,7 @@ flowchart TB
 
 每帧有 `30 × 52 = 1560` 个 Token。展平顺序为时间、行、列，列变化最快。文本和相机条件走独立分支。
 
-## 3. Timestep Embedding · 去噪进度如何进入 DiT {#timestep}
-
-### 从一个数到每帧一个向量
+### 2.2 Timestep Embedding {#timestep}
 
 [上游时间编码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/transformer.py#L1499-L1531)在本次 Probe 接收一个值 `t`。Chunk 1 的 Latent Frame 3、4、5 使用相同的 `t`，下一次 Probe 才切换到新的扩散时间步。
 
@@ -183,7 +138,55 @@ flowchart TB
 
 **Sinusoidal Embedding** 用 128 个频率编码同一个时间值。上游以 FP64 计算相位，随后转为 FP32 运行两个时间投影模块。Time MLP 的结果恢复帧轴后，分别送往 Output Head 和 Time Projection。
 
-### Time Modulation · 为什么有六组参数？
+### 2.3 Text Embedding
+
+[上游文本编码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L1696-L1724)将本例的 Prompt补齐至 `L = 512` 个位置，包含 Padding。UMT5 输出每个位置的 4096 维特征，Text MLP 将它投影到 5120 维。
+
+```mermaid
+flowchart TB
+    T["Prompt"] --> ID["Input IDs · Attention Mask<br/>各 1 × 512"]
+    ID --> U["UMT5 Encoder<br/>1 × 512 × 4096"]
+    U --> L["Linear · 4096 → 5120"]
+    L --> G["GELU → Linear · 5120 → 5120"]
+    G --> X["Text Condition · 1 × 512 × 5120"]
+    class U focus
+    class X history
+```
+
+### 2.4 Camera Embedding
+
+相机从 Chunk 0 的位姿向前移动。每个像素的 Plücker Ray 有 6 个分量，分别描述射线的力矩和方向。
+
+```mermaid
+flowchart TB
+    P["Forward · 位姿与内参"] --> R["3 个时间位置的射线<br/>1 × 6 × 3 × 480 × 832"]
+    R --> C["8 × 8 空间重排<br/>1 × 384 × 3 × 60 × 104"]
+    C --> V["2 × 2 Camera Patch<br/>1 × 4680 × 1536"]
+    V --> E["Camera Embedding<br/>1 × 4680 × 5120"]
+    class E focus
+```
+
+每个 8 × 8 像素区域重排为 `6 × 8 × 8 = 384` 个通道，再把 2 × 2 个位置拼成 1536 维特征。投影后，相机和视频的 4680 个 Token 一一对应。
+
+### 2.5 输入维度汇总
+
+| Tensor | Shape | 使用位置 |
+|---|---|---|
+| Video Hidden States | `[1,4680,5120]` | Block 主干 |
+| Time Embedding | `[1,3,5120]` | Time Projection、Output Head |
+| Time Modulation | `[1,3,6,5120]` | Self-Attention、FFN |
+| Text Condition | `[1,512,5120]` | Cross-Attention |
+| Camera Embedding | `[1,4680,5120]` | Camera Modulation |
+
+## 3. Causal Video Transformer {#block}
+
+### 3.1 Transformer Block
+
+<LingBotFlow kind="block" />
+
+在 Chunk 1 的四次 Probe 中，每次都要执行 40 层。40 层串行执行，每层输入和输出都是 `[1, 4680, 5120]`。**40 层**表示网络深度，**40 个 Head** 表示一层内部的注意力划分。
+
+### 3.2 Time Modulation
 
 [每层](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/transformer.py#L860-L874)将自己的可学习参数与 Time Projection 相加，再拆成两组 Shift、Scale、Gate。每个向量在同一帧的 1560 个 Token 上共享。
 
@@ -209,15 +212,29 @@ $$
 Y=X+\mathrm{gate}\odot\mathrm{SelfAttention}(Z)
 $$
 
-## 4. Transformer Block · 单层数据流 {#block}
+### 3.3 QKV Projection
 
-<LingBotFlow kind="block" />
+每层对调制后的视频特征分别执行三个线性投影。每个投影保持 5120 维，再拆成 `40 × 128`。
 
-在 Chunk 1 的四次 Probe 中，每次都要执行 40 层。40 层串行执行，每层输入和输出都是 `[1, 4680, 5120]`。**40 层**表示网络深度，**40 个 Head** 表示一层内部的注意力划分。
+```mermaid
+flowchart TB
+    X["Video Hidden States · 1 × 4680 × 5120"] --> Q["Q Projection → Q Norm"]
+    X --> K["K Projection → K Norm"]
+    X --> V["V Projection"]
+    Q --> R["3D RoPE · Q、K"]
+    K --> R
+    R --> A["Self-Attention"]
+    V --> A
+    class R focus
+```
 
-### Self-Attention · 3D RoPE 与历史 KV {#attention}
+### 3.4 3D RoPE
 
-Q、K、V 分别从 `[1, 4680, 5120]` 拆成 `[1, 4680, 40, 128]`。Q、K 经过归一化和 3D RoPE，用时间、行、列编码位置。本例的 3D RoPE 时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。旋转前后形状不变。
+Chunk 1 的时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。以展平索引 1560 为例，它是当前 Chunk 第二帧的第一个 Patch，坐标为 `(4, 0, 0)`。
+
+3D RoPE 按三个坐标旋转 Q、K 的对应通道，形状仍为 `[1,4680,40,128]`。同一 Chunk 的四次 Probe 共用这些位置，变化的是扩散 Timestep。
+
+### 3.5 Causal Self-Attention {#attention}
 
 <LingBotFlow kind="attention" />
 
@@ -234,28 +251,24 @@ Q、K、V 分别从 `[1, 4680, 5120]` 拆成 `[1, 4680, 40, 128]`。Q、K 经过
 
 同一 Chunk 内相互可见，跨 Chunk 只能读取已提交的历史。这就是 **Block-Causal Attention**。
 
-### Camera Modulation · Forward 如何改变视角 {#conditions}
+### 3.6 Camera Modulation {#conditions}
 
-相机从 Chunk 0 的位姿向前移动。每个像素的 Plücker Ray 有 6 个分量，分别描述射线的力矩和方向。
+每层从相机特征生成自己的 Scale 和 Shift。Time Modulation 在一帧内共享参数，Camera Modulation 逐 Token 调整 Self-Attention 的残差输出。
 
 ```mermaid
 flowchart TB
-    P["Forward · 位姿与内参"] --> R["3 个时间位置的射线<br/>1 × 6 × 3 × 480 × 832"]
-    R --> C["8 × 8 空间重排<br/>1 × 384 × 3 × 60 × 104"]
-    C --> V["2 × 2 Camera Patch<br/>1 × 4680 × 1536"]
-    V --> E["Camera Embedding<br/>1 × 4680 × 5120"]
-    E --> S["每层 Scale 与 Shift<br/>各 1 × 4680 × 5120"]
-    X["Self-Attention 残差输出<br/>1 × 4680 × 5120"] --> M["Camera Modulation<br/>1 × 4680 × 5120"]
-    S --> M
-    class E,M focus
-    class S history
+    C["Camera Embedding · 1 × 4680 × 5120"] --> S["Scale"]
+    C --> T["Shift"]
+    S --> M["Y = (1 + Scale) × X + Shift"]
+    T --> M
+    X["Self-Attention 残差输出 X"] --> M
+    M --> Y["Cross-Attention 输入 · 1 × 4680 × 5120"]
+    class M focus
 ```
 
-`384 = 6 × 8 × 8`，`1536 = 384 × 2 × 2`。相机特征和视频特征按 4680 个位置一一对应。Time Modulation 每帧共享参数，Camera Modulation 逐 Token 调整特征。
+### 3.7 Text Cross-Attention {#text}
 
-### Text Cross-Attention · 森林道路与阳光 {#text}
-
-[上游文本编码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L1696-L1724)将「森林道路与阳光」补齐至 `L = 512` 个位置，包含 Padding。UMT5 输出每个位置的 4096 维特征，`embed_text()` 将它投影到 5120 维。
+本例文本长度 `L = 512`。
 
 ```mermaid
 flowchart TB
@@ -278,24 +291,220 @@ flowchart TB
 | Self-Attention | 当前视频 Token | Chunk 0 历史 + Chunk 1 当前 Token | `4680 × 9360` |
 | Cross-Attention | 相机调制后的视频 Token | 固定 Prompt 的文本特征 | `4680 × 512` |
 
-### FFN 与 Output Head {#head}
+### 3.8 FFN
 
-| 位置 | 维度变化 | 作用 |
+FFN 对每个位置独立执行 `5120 → 13824 → 5120` 的特征变换。以下伪代码串起一层 Block，省略广播和精度转换。
+
+```python
+def block(x, modulation, camera, text, history, positions):
+    s1, a1, g1, s2, a2, g2 = split_six(modulation + layer_modulation)
+    h = norm1(x) * (1 + a1) + s1
+    q, k, v = project_qkv(h)
+    q, k = rope_3d(q_norm(q), k_norm(k), positions)
+    x = x + g1 * attention_with_history(q, k, v, history)
+
+    scale, shift = camera_projection(camera)
+    x = (1 + scale) * x + shift
+    x = x + cross_attention(cross_norm(x), text)
+    h = norm2(x) * (1 + a2) + s2
+    return x + g2 * ffn(h)
+```
+
+## 4. Output Head {#head}
+
+### 4.1 Output Projection
+
+最后一层输出仍有 4680 个位置。Output Head 用 Time Embedding 调制归一化结果，再将每个位置投影为 `16 × 1 × 2 × 2 = 64` 个数。
+
+```mermaid
+flowchart TB
+    X["Block 40 输出<br/>1 × 4680 × 5120"] --> N["Normalization + Modulation"]
+    E["Time Embedding<br/>1 × 3 × 5120"] --> N
+    N --> L["Linear · 5120 → 64"]
+    L --> P["Patch Prediction<br/>1 × 4680 × 64"]
+    P --> U["Unpatchify"]
+    U --> Y["Prediction<br/>1 × 16 × 3 × 60 × 104"]
+    class E focus
+    class Y history
+```
+
+### 4.2 Unpatchify
+
+先把 4680 个位置还原为 `3 × 30 × 52` 的网格，再把每个 Patch 的 2 × 2 个位置放回空间轴。输出恢复到 `60 × 104`，保留 16 个待更新的 Latent 通道。20 个 Image Condition 通道只参与输入。
+
+### 4.3 一次完整 Forward {#probe-forward}
+
+下面展开 Chunk 1 的一次 Probe。每层读取自己的历史 KV。固定 Prompt 时，文本投影和各层文本 K、V 可以复用。
+
+```mermaid
+flowchart TB
+    X["Noisy Latent + Image Condition<br/>1 × 36 × 3 × 60 × 104"] --> P["Patch Embedding<br/>Conv3d → Flatten"]
+    P --> H["Video Hidden States<br/>1 × 4680 × 5120"]
+    T["Timestep · 1 个值"] --> S["逐帧展开 → Sinusoidal<br/>1 × 3 × 256"]
+    S --> E["Time Embedding<br/>1 × 3 × 5120"]
+    E --> M["Time Projection<br/>1 × 3 × 6 × 5120"]
+    U["UMT5 输出<br/>1 × 512 × 4096"] --> TX["Text Embedding<br/>Linear → GELU → Linear"]
+    TX --> C["Text Condition<br/>1 × 512 × 5120"]
+    H --> B["Transformer Block × 40"]
+    M -->|"调制 Self-Attention 和 FFN"| B
+    C -->|"Cross-Attention 的 K、V 来源"| B
+    CAM["Camera Embedding"] -->|"Camera Modulation"| B
+    KV["History KV"] -->|"Self-Attention"| B
+    B --> O["Output Head"]
+    E -->|"调制输出层"| O
+    O --> Y["Unpatchify → Prediction<br/>1 × 16 × 3 × 60 × 104"]
+    class P,E,TX focus
+    class H,M,C history
+```
+
+```python
+def forward(latent, image, t, prompt_embeds, camera, history, positions):
+    x = embed_patches(concat_channels(latent, image))
+    time, modulation = embed_timestep(t)
+    text = embed_text(prompt_embeds)
+
+    for layer, kv in zip(blocks, history):
+        x = layer(x, modulation, camera, text, kv, positions)
+
+    patches = head(x, time)
+    return unpatchify(patches, grid=(3, 30, 52))
+```
+
+一次 Forward 返回 Prediction。下一步由 DMD Scheduler 计算新的 Latent。
+
+## 5. AR-Diffusion 推理机制 {#chunk-forward}
+
+### 5.1 Chunk 间自回归 {#chunk-loops}
+
+<LingBotFlow kind="chunks" />
+
+| 轴 | 以 Chunk 1 为例 | 决定什么 |
 |---|---|---|
-| 每层 FFN | `[1,4680,5120] → [1,4680,13824] → [1,4680,5120]` | 独立变换每个 Token 的特征 |
-| 最后一层之后 | `[1,4680,5120]` | 用 Timestep Embedding 调制归一化结果 |
-| Output Projection | `[1,4680,64]` | 每个 Token 预测 `1 × 2 × 2 × 16` 个数 |
-| Unpatchify | `[1,16,3,60,104]` | 还原为与 Noisy Latent 同形的 Prediction |
+| 视频时间 | Latent Frame 3、4、5 | 3D RoPE 的时间位置与相机轨迹 |
+| 扩散时间 | 4 次 Probe 各取一个 Timestep，Clean Forward 用 0 | 本次前向的去噪条件 |
 
-## 5. DMD 与 Streaming VAE {#chunk-forward}
+同一个 Chunk 的四次预测都在更新同一组 3 个 Latent Frame。**3 是帧维度，4 是调用次数。**
+
+### 5.2 Chunk 内扩散
+
+```mermaid
+flowchart TB
+    N["Random Noise"] --> P1["Probe 1"]
+    P1 -->|"DMD 更新"| P2["Probe 2"]
+    P2 -->|"DMD 更新"| P3["Probe 3"]
+    P3 -->|"DMD 更新"| P4["Probe 4"]
+    H["Chunk 0 · History KV"] --> P1
+    H --> P2
+    H --> P3
+    H --> P4
+    P4 -->|"DMD 更新"| C["Clean Latent"]
+    C --> CF["Clean Forward · t = 0"]
+    H --> CF
+    CF --> K["Commit Chunk 1 KV"]
+    C --> V["Streaming VAE"]
+    class H focus
+    class K,C history
+```
+
+### 5.3 DMD Sampling
 
 <LingBotFlow kind="dmd" />
+
+四次 Probe 各使用一个 Timestep。每次根据当前 Latent 和 Prediction 估计 Clean Latent。前三次按下一个噪声水平构造下一次输入，第四次保留最终的 Clean Latent。
+
+### 5.4 Probe 与 Clean Forward
 
 **Chunk 1 的四次更新**中，Noisy Latent、Prediction 和更新后的 Latent 都是 `[1,16,3,60,104]`。标准写回路径中，第四次 Probe 读取更新前的 Latent。DMD 更新后，用 Clean Latent 在 `t = 0` 再执行一次前向，生成下一 Chunk 可读的 KV。
 
 <LingBotFlow kind="ar" />
 
-### Streaming VAE · 时序特征如何跨 Chunk 传递
+### 5.5 History KV 与 Sliding Window
+
+本例只有 9 个 Latent Frame，全部落在默认的 18 帧窗口内。更长的请求保留开头 9 帧作为 Attention Sink，其余 9 帧留给近期历史与当前 Chunk。
+
+| 当前 Chunk | Sink | 近期历史 | 当前输入 |
+|---|---|---|---|
+| 5 | 0–2 | 3、4 | 5 |
+| 6 | 0–2 | 4、5 | 6 |
+
+生成 Chunk 6 时，Chunk 3 首次退出窗口。详见[滑动窗口示意图](./LingBot-World-advanced#pages)。
+
+## 6. 一个完整请求的旅程
+
+### 6.1 Offline Replay
+
+**Offline Replay 示例**　以森林道路的 `demo.png` 为首帧，预设三个 Chunk 的相机动作依次为静止、前进、右转。图中的 `output.mp4` 表示预期输出。
+
+```mermaid
+flowchart TB
+    I["demo.png<br/>480 × 832"] --> VE["Wan VAE Encoder"]
+    T["Text Prompt<br/>阳光穿过森林，一条道路向远处延伸"] --> TE["UMT5 Text Encoder"]
+    A["Camera Actions<br/>Static → Forward → Turn Right"] --> CP["Camera Processor"]
+
+    VE --> IC["Image Condition"]
+    TE --> TC["Text Condition"]
+    CP --> CC["Camera Condition"]
+
+    IC --> M["LingBot-World 2.0"]
+    TC --> M
+    CC --> M
+    M --> V["output.mp4<br/>33 Frames"]
+
+    class M focus
+    class V history
+```
+
+### 6.2 Chunk 与 Frame 的对应关系
+
+| Chunk | 相机动作 | Latent Frame 索引 | 输出帧索引 | 本次前向可读的历史 Token |
+|---|---|---|---|---:|
+| 0 | Static · 静止 | 0–2 | 0–8 | 0 |
+| **1** | **Forward · 前进** | **3–5** | **9–20** | **4,680** |
+| 2 | Turn Right · 右转 | 6–8 | 21–32 | 9,360 |
+
+```mermaid
+flowchart TB
+    R["demo.png + Prompt + Camera Actions"] --> E["Condition Encoding"]
+    E --> A["Chunk 0 · Static"]
+    A -->|"History KV"| B["Chunk 1 · Forward"]
+    B -->|"History KV"| C["Chunk 2 · Turn Right"]
+    A --> F["9 Frames"]
+    B --> G["12 Frames"]
+    C --> H["12 Frames"]
+    F --> O["output.mp4 · 33 Frames"]
+    G --> O
+    H --> O
+    class E focus
+    class O history
+```
+
+### 6.3 双循环推理伪代码
+
+固定相机动作在请求开始时给定。外层推进三个 Chunk，内层执行四次 Probe。标准写回路径合计执行 `3 × (4 + 1) = 15` 次 Transformer Forward。
+
+```python
+prompt_embeds = encode_prompt(request.prompt)
+images = encode_image_conditions(request.image, num_frames=33)
+noise = sample_noise(seed=request.seed, latent_frames=9)
+history = empty_history_per_layer()
+
+for i, action in enumerate(request.camera_actions):
+    camera = camera_processor.advance(action)
+    positions = grid_positions(start_frame=3 * i, grid=(3, 30, 52))
+    latent = noise[:, :, 3*i : 3*i+3]
+    conditions = (prompt_embeds, camera, history, positions)
+
+    for t in timesteps:
+        prediction = forward(latent, images[i], t, *conditions)
+        latent = scheduler.step(prediction, t, latent)
+
+    # 用最终 Latent 在 t = 0 重算各层 KV，再统一提交。
+    pending = clean_forward_kv(latent, images[i], 0, *conditions)
+    history.commit(pending)
+    yield streaming_vae.decode(latent)
+```
+
+### 6.4 Streaming VAE Decode
 
 <LingBotFlow kind="vae" />
 
@@ -314,3 +523,22 @@ flowchart TB
 演示只模拟计算顺序。实际请求的调度与资源管理见[推理框架设计](./LingBot-World)。
 
 [Transformer 源码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/transformer.py) · [DMD 源码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/dmd_block.py) · [接入实战](./LingBot-World-practice)
+
+::: details LingBot-World 专题导航
+
+```mermaid
+flowchart TB
+    L["LingBot-World 2.0"] --> A["模型架构"]
+    L --> B["推理框架设计"]
+    L --> C["接入实战"]
+    L --> D["高级特性"]
+    A --> A1["Embedding · Transformer<br/>AR-Diffusion"]
+    B --> B1["Stage · Runner · Session<br/>KV Cache · Binding"]
+    C --> C1["Config · Model State<br/>Pipeline"]
+    D --> D1["Paged KV · 并行<br/>实时交互"]
+    class A focus
+    class B history
+```
+
+[模型架构](#architecture) · [推理框架设计](./LingBot-World) · [接入实战](./LingBot-World-practice) · [高级特性](./LingBot-World-advanced)
+:::
