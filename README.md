@@ -61,7 +61,7 @@
 | **2. 纯图像扩散** | 2D MMDiT + 2D VAE | `DiffusionStage (4D Latents)` | `SD3.5-Medium` / `FLUX` | 📋 规划中 |
 | **3. 视频 / 音视频扩散** | 3D MMDiT + 3D VAE | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`** | 🚧 进行中 |
 | **4. 统一理解+生成** | Unified AR + Diffusion | `ARStage → DiffusionStage` | `BAGEL` | 📋 规划中 |
-| **5. 世界模型与 VLA** | 因果分块扩散 + 相机/动作 | `CausalDiffusionStage ↔ Streaming VAE` | `LingBot-World` | 📋 规划中 |
+| **5. 世界模型与 VLA** | 因果分块扩散 + 相机/动作 | `CausalDiffusionStage ↔ Streaming VAE` | `LingBot-World` | 🚧 模型适配中 |
 
 ---
 
@@ -102,4 +102,4 @@ npm run docs:dev
 - [Qwen2.5-Omni-3B 架构拆解与接入指南](docs/Qwen2.5-Omni-3B.md)：3-Stage 架构图、张量维度变化、6 层正交抽象映射与新模型接入 SOP。
 - [Stage 抽象与请求生命周期复盘](docs/review.md)：从纯文本 LLM 到 Omni 模型的 4 步拆解与 4 并发请求维度追踪。
 - [核心系统架构设计](docs/architecture.md) & [核心接口契约](docs/interfaces.md)：引擎边界、接口签名与显存预算。
-- [项目路线图](docs/roadmap.md)：M0 → M4 阶段里程碑与验收标准。
+- [项目路线图](docs/roadmap.md)：五类模型进度与 LingBot-World 接入路线。

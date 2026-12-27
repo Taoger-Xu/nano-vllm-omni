@@ -14,7 +14,7 @@ hero:
       link: /model_landscape_and_agent_native
     - theme: alt
       text: Qwen2.5-Omni-3B 实战
-      link: /Qwen2.5-Omni-3B
+      link: /Qwen2.5-Omni-3B-practice
     - theme: alt
       text: GitHub 仓库
       link: https://github.com/Taoger-Xu/nano-vllm-omni

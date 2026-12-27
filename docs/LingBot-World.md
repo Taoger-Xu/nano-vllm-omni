@@ -9,7 +9,7 @@ import WorldSequence from './components/WorldSequence.vue'
 import WorldFigure from './components/WorldFigure.vue'
 </script>
 
-# LingBot-World 2.0：AR-Diffusion 与实时交互
+# LingBot-World 2.0 通用框架能力：AR-Diffusion 与实时交互
 
 LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本文跟踪一个 **33 帧、3 个 Chunk** 的请求，从模型计算推导调度、缓存和交互接口，再对照 vLLM-Omni 与 nano 的实现边界。
 
@@ -25,7 +25,7 @@ LingBot-World 2.0 根据首帧、文本和相机轨迹连续生成视频。本�
 | Fast：四步 DMD 采样 | 每个 Chunk 执行四次预测，仅提交一次历史 KV，单独测量写回成本 |
 | 上游提供离线和实时两条路径 | 先用固定轨迹对齐数值，再用同一组动作验证运行时更新 |
 
-前四节的模型示例对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。[第 6 节](#_5-vllm-omni-的特性)按上游版本 `5e59ee8df` 梳理部署能力。本文采用标准写回路径，每个 Chunk 的四次预测之后另做一次 Clean Forward。除非特别说明，示例中帧、Chunk 和 Step 的索引从 0 开始，“第几次调度”从 1 开始计数。
+前四节的模型示例对应 [vLLM-Omni `a252332` 的部署配置与模型说明](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/recipes/Robbyant/LingBot-World-2.0.md)，权重为 `robbyant/lingbot-world-v2-14b-causal-fast-diffusers`。[第 5 节](#_5-vllm-omni-的特性)按上游版本 `5e59ee8df` 梳理部署能力。本文采用标准写回路径，每个 Chunk 的四次预测之后另做一次 Clean Forward。除非特别说明，示例中帧、Chunk 和 Step 的索引从 0 开始，“第几次调度”从 1 开始计数。
 
 ### 1.1 整体架构 {#chunk-loops}
 
@@ -530,105 +530,12 @@ CPU 测试记录了 12 次 Probe、3 次 Clean Forward 和 3 次提交。测试�
 
 [上游 Pipeline](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py) 与 [DMD Block](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py) 提供模型计算的参考实现。14B 权重的逐层数值对齐属于后续里程碑。
 
-## 5. 如何接入一个 Pipeline {#pipeline-integration}
+<span id="pipeline-integration"></span>
+<span id="pipeline-config"></span>
 
-### 5.1 Config 层：哪些参数决定 KV 规格和容量？ {#pipeline-config}
+模型适配的第一步见 [LingBot-World 2.0 接入实战 · Config 层](./LingBot-World-practice#pipeline-config)。
 
-接入 `LingBotWorldPipeline` 时，先确定两个量。**每个 Chunk 写入多少 Token** 由模型结构和运行分辨率决定。**一个请求需要保存多少个 Chunk** 由请求帧数、VAE 时间压缩倍率和 Chunk 长度决定。
-
-下图是 nano 的接入设计。模型侧的 Config、Pipeline 和 Request 待实现，Runner 与 Dense KV 已支持按请求分配。
-
-```mermaid
-flowchart TB
-    subgraph Static["模型结构参数"]
-        C["LingBotWorldConfig"]
-        C --> L["num_layers"]
-        C --> H["num_attention_heads"]
-        C --> P["patch_size"]
-        C --> F["frames_per_chunk"]
-    end
-
-    subgraph Runtime["运行参数"]
-        R["Pipeline"]
-        R --> RES["height / width"]
-        R --> DT["dtype"]
-        R --> DEV["device"]
-    end
-
-    subgraph Request["请求参数"]
-        REQ["LingBotWorldRequest"]
-        REQ --> PROMPT["prompt"]
-        REQ --> SEED["seed"]
-        REQ --> NF["num_frames"]
-        REQ --> CAM["camera_actions"]
-    end
-
-    C --> SPEC["ARDiffusionKVCacheSpec"]
-    RES --> SPEC
-    DT --> SPEC
-    NF --> NC["num_chunks"]
-    SPEC --> RUN["ARDiffusionModelRunner"]
-    NC --> RUN
-    RUN --> CACHE["DenseVideoKVCache"]
-
-    style C fill:#dbeafe,color:#111
-    style R fill:#ede9fe,color:#111
-    style REQ fill:#ffedd5,color:#111
-    style SPEC fill:#fef3c7,color:#111
-    style CACHE fill:#dcfce7,color:#111
-```
-
-#### 从 Checkpoint 读取模型结构
-
-`LingBotWorldConfig` 只描述模型结构。读取 [Transformer 配置](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json)和 [VAE 配置](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/vae/config.json)即可确定下列参数，无需加载权重。
-
-| 来源 | 14B 配置 | 在 nano 中的用途 |
-|---|---|---|
-| Transformer | `num_layers=40`，`num_attention_heads=40`，`attention_head_dim=128` | 推导 `hidden_size=5120`，单卡下每层保存 40 个 KV Head |
-| Patch Embedding | `patch_size=(1, 2, 2)` | 时间维保持不变，每个 2 × 2 空间区域对应一个 Token |
-| Causal DiT | `num_frames_per_block=3` | 对应框架的 `frames_per_chunk=3`，单位为 Latent Frame |
-| VAE | 空间压缩 8 倍，时间压缩 4 倍 | 空间倍率用于计算 Token 数，时间倍率用于换算请求长度 |
-
-#### Pipeline 初始化时声明 KV Spec
-
-沿用 [vLLM-Omni 的规格推导方式](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py)，Pipeline 将 Config 与运行分辨率、KV dtype 合并。nano 首版按单卡、固定分辨率设计。Runner 初始化时调用一次 `ar_diffusion_kv_cache_spec()`，因此同一实例的请求共享一份 Spec。
-
-下面是该方法的单卡伪代码。首版要求时间方向的 Patch 大小为 1，且空间尺寸能整除，避免向下取整丢失 Token。
-
-```python
-cfg = self.config
-pt, ph, pw = cfg.patch_size
-stride = cfg.vae_scale_factor_spatial
-assert pt == 1
-assert self.height % (stride * ph) == 0
-assert self.width % (stride * pw) == 0
-
-rows = self.height // (stride * ph)
-cols = self.width // (stride * pw)
-return ARDiffusionKVCacheSpec(
-    num_layers=cfg.num_layers,
-    num_kv_heads=cfg.num_attention_heads,
-    head_dim=cfg.attention_head_dim,
-    tokens_per_frame=rows * cols,
-    frames_per_chunk=cfg.frames_per_chunk,
-    dtype=self.dtype,
-)
-```
-
-`dtype` 决定每个 KV 元素的字节数。`device` 在装配时传给 Runner，决定 Cache 分配在哪个设备上。两者都无需写入模型结构配置。
-
-#### 请求到达后确定 Cache 容量
-
-以 480 × 832 为例，Patch Grid 为 30 × 52，每个 Chunk 有 `30 × 52 × 3 = 4680` 个 Token。保持分辨率不变，只修改输出帧数，观察同一份 Spec 如何服务两个请求。
-
-| 请求 | VAE 换算后的 Latent Frame 数 | 适配层写入的 `num_chunks` | Runner 分配的 `capacity_tokens` |
-|---|---:|---:|---:|
-| 33 帧 | (33 − 1) ÷ 4 + 1 = 9 | 9 ÷ 3 = 3 | 14,040 |
-| 69 帧 | (69 − 1) ÷ 4 + 1 = 18 | 18 ÷ 3 = 6 | 28,080 |
-
-首帧单独计数，后续每 4 帧对应一个 Latent Frame。适配层校验完整 Chunk 后，将数量写入 [StagePayload.metadata](#m2-spec)。Runner 读取该值，为每个 Session 独立分配 `DenseVideoKVCache`。改变 Prompt、Seed 或相机动作会改变生成内容，以上容量保持不变。
-
-## 6. vLLM-Omni 的特性 {#_5-vllm-omni-的特性}
+## 5. vLLM-Omni 的特性 {#_5-vllm-omni-的特性}
 
 前面的 33 帧示例只需保存 3 个 Chunk。如果相机持续前进、转身，又回到起点，框架还要处理三个问题：**什么时候采用新动作，哪些历史值得保留，生成速度如何跟上播放？**
 
@@ -636,7 +543,7 @@ return ARDiffusionKVCacheSpec(
 
 本节对照 [vLLM-Omni 5e59ee8df 的 LingBot-World 2.0 Recipe](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/recipes/Robbyant/LingBot-World-2.0.md)。以下区分单卡默认配置、可选部署方案和实验功能。
 
-### 6.1 单 Stage 与分步执行 {#单-stage-与分步执行}
+### 5.1 单 Stage 与分步执行 {#单-stage-与分步执行}
 
 [模型拓扑](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/model_executor/models/lingbot_world/pipeline.py)只声明一个 Diffusion Stage。Chunk 间的自回归由视频 Pipeline 自己推进，因此无需为这个模型另设语言模型 ARStage。启用 Stepwise 后，一个长请求可以多次返回视频。
 
@@ -651,7 +558,7 @@ return ARDiffusionKVCacheSpec(
 
 [Stepwise 部署文件](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/deploy/lingbot_world_v2_stepwise.yaml)需要显式选择。其单卡基线为 BF16、Eager、480 × 832、4 步采样，开启 `step_execution` 和 `streaming_output`。该配置只有一个副本，`max_num_seqs=1`，一次只推进一个活跃序列。Session 管理本身不代表支持多请求连续批处理。
 
-### 6.2 模型计算与增量解码
+### 5.2 模型计算与增量解码
 
 沿着 Chunk 1 的执行顺序，可以看出哪些计算需要重复，哪些结果能跨 Step 或 Chunk 复用。
 
@@ -667,7 +574,7 @@ return ARDiffusionKVCacheSpec(
 
 [标准 DMD 路径](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/diffusion/models/lingbot_world/dmd_block.py)每个 Chunk 执行 4 次 Probe 和 1 次 Clean Forward。实验选项 `lingbot_reuse_last_step_kv` 可以复用最后一次 Probe 的 KV，省去一次前向。它使用最后一次更新前的 Latent，可能改变后续历史，默认关闭。
 
-### 6.3 分页 KV 与状态绑定 {#分页-kv-与状态绑定}
+### 5.3 分页 KV 与状态绑定 {#分页-kv-与状态绑定}
 
 [Pipeline 声明缓存规格](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L877)，[Runner](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/experimental/ar_diffusion/runner.py) 据此管理显存与 Session。绑定时，Pipeline 获得当前请求的可读历史和本次计算所需的临时空间。
 
@@ -689,7 +596,7 @@ return ARDiffusionKVCacheSpec(
 
 [分页后端](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/docs/design/feature/ar_diffusion_kv_backends.md)用页表把逻辑位置映射到物理页，回收不再需要的页。窗口限制参与计算的历史数量，分页负责这些数据的存放与复用。只做分页、保留全部历史时，数据量仍会随请求增长。
 
-### 6.4 WorldKV · 相机回到旧位置时如何找回历史？ {#worldkv}
+### 5.4 WorldKV · 相机回到旧位置时如何找回历史？ {#worldkv}
 
 假设相机在 Chunk 12 经过一扇门，到 Chunk 39 又转身看向这里。Chunk 12 已离开近期窗口，也不属于 Sink。实验性的 [WorldKV](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/experimental/ar_diffusion/worldkv.py) 允许模型根据相机位姿检索这段历史。
 
@@ -701,7 +608,7 @@ return ARDiffusionKVCacheSpec(
 
 该版本的 [WorldKV 使用限制](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/docs/design/feature/realtime_ar_diffusion.md#experimental-worldkv-memory-for-lingbot-world)包括单 Rank、单序列、Eager 和 Clean Latent 提交。它需要显式开启，不能直接套用上一节的原生窗口预算。
 
-### 6.5 离线回放与实时控制 {#离线回放与实时控制}
+### 5.5 离线回放与实时控制 {#离线回放与实时控制}
 
 | 输入方式 | 谁提供控制信息 | Pipeline 何时使用 |
 |---|---|---|
@@ -741,7 +648,7 @@ return ARDiffusionKVCacheSpec(
 ```
 :::
 
-### 6.6 性能优化与部署条件 {#omni-optimization}
+### 5.6 性能优化与部署条件 {#omni-optimization}
 
 | 瓶颈 | 上游方案 | 需要核对的条件 |
 |---|---|---|
@@ -767,13 +674,13 @@ return ARDiffusionKVCacheSpec(
 | 4 | [Streaming VAE](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/diffusion/distributed/autoencoders/wan_streaming_decode.py) → [视频服务](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/entrypoints/openai/serving_video_output_stream.py) | 从时序特征到客户端可播放的片段 |
 | 5 | [WorldKV](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/experimental/ar_diffusion/worldkv.py) · [FP8](https://github.com/vllm-project/vllm-omni/blob/5e59ee8df3a3f13289a79ac65bf22a0bdf5c3055/vllm_omni/diffusion/models/lingbot_world/aten_fp8.py) | 分别观察历史选择和线性层计算如何改变 |
 
-## 7. nano 的特性与接入计划 {#_6-nano-的特性与接入计划}
+## 6. nano 的特性与接入计划 {#_6-nano-的特性与接入计划}
 
 **下一步先让小型 LingBot-World Transformer 读取当前 Session 的历史 KV。** 第 4 节的 CPU 测试已验证调度和存储，接下来要验证真实的相机调制、Attention 和 DMD 更新能否产生正确的下一段 Latent。
 
 <LingBotFlow kind="nano-plan" />
 
-### 7.1 当前实现与上游的差距
+### 6.1 当前实现与上游的差距
 
 下表限定在 LingBot-World 路径，包含本地开发工作区的实现。仓库中已有的 LingBot-Video 适配属于另一个模型。
 
@@ -786,7 +693,7 @@ return ARDiffusionKVCacheSpec(
 | 实时交互 | 通用请求更新接口已预留 | 动作脚本、运行时事件队列、相机位姿积分、播放反馈 |
 | 性能与验证 | CPU 回归、Stage 计时、理论 KV 字节估算 | GPU 峰值显存、上游数值对齐、实时延迟与视频质量评测 |
 
-### 7.2 先接通最小模型计算路径
+### 6.2 先接通最小模型计算路径
 
 先固定输入和相机轨迹，在 CPU 上缩小网络宽度和深度。建议使用 2 层、4 个头、每头 32 维，隐藏维度为 128。保留每个 Chunk 的 3 个 Latent Frame、4 次预测和一次 Clean Forward。
 
@@ -800,7 +707,7 @@ return ARDiffusionKVCacheSpec(
 | 流式解码 | 为每个 Session 保存 VAE 时序特征 | 新增帧数依次为 9、12、12，并与同条件整段解码对齐 |
 | 真实权重 | 加载官方 14B Checkpoint，对齐文本、图像和相机预处理 | 固定初始噪声及重加噪顺序，逐层比较预测、Clean Latent、历史 KV 和 RGB 帧 |
 
-### 7.3 从固定轨迹扩展到实时服务
+### 6.3 从固定轨迹扩展到实时服务
 
 | 顺序 | 设计选择 | 验收重点 |
 |---|---|---|
@@ -836,7 +743,7 @@ return [output]
 
 :::
 
-### 7.4 单卡性能预算与误差定位
+### 6.4 单卡性能预算与误差定位
 
 用 `trace_summary()` 检查 Stage 步数和耗时。另记录首个 Chunk 的输出延迟（TTFC）、P95 Chunk 延迟、峰值显存与动作到画面延迟。以 24 FPS 播放时，后续每个 Chunk 12 帧，平均交付间隔需控制在 **500 ms 以内**。动作延迟还包含等待生效和播放缓冲。
 

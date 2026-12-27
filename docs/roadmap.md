@@ -1,85 +1,77 @@
-# nano-vllm-omni 开发计划（Roadmap）
+# nano-vllm-omni 开发计划
 
-本项目采用**小步快跑、每阶段可独立验证**的推进方式。每个 Milestone 完成后都必须有可运行的示例脚本和自动化测试，再进入下一阶段。
+**当前主线 · LingBot-World 2.0**　[Config → KV Spec](./LingBot-World-practice#pipeline-config) 已完成。下一步实现 `LingBotWorldModelState`，让每个 Session 独立保存 Latent、Timestep、相机条件和随机数状态。
 
----
+## 五类模型与通用框架
 
-## Milestone 0：项目初始化与设计对齐（当前阶段）
+```mermaid
+flowchart TB
+    O["Orchestrator · Stage · Connector"]
+    O --> AR["ARStage + GenStage"]
+    O --> DIF["DiffusionStage"]
+    O --> CA["CausalDiffusionStage"]
+    AR --> Q["01 · 全模态语音<br/>Qwen2.5-Omni-3B<br/>真权重流式推理已跑通"]
+    DIF --> V["03 · 视频扩散<br/>LingBot-Video-1.3B<br/>DiT 接入中"]
+    CA --> W["05 · 交互式世界模型<br/>LingBot-World 2.0<br/>模型适配中"]
+    AR -.-> B["04 · 理解与生成<br/>BAGEL"]
+    DIF -.-> B
+    DIF -.-> I["02 · 图像扩散<br/>SD3.5-Medium / FLUX"]
+    classDef core fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
+    classDef done fill:#dcfce7,stroke:#86b99a,color:#14532d
+    classDef active fill:#fef3c7,stroke:#d4af61,color:#78350f
+    classDef later fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class O,AR,DIF,CA core
+    class Q done
+    class V,W active
+    class B,I later
+```
 
-- **目标**：明确架构边界、核心接口契约与开发路线，避免过度设计。
-- **交付物**：
-  - `README.md`
-  - `docs/architecture.md`
-  - `docs/roadmap.md`
-- **退出条件**：确认核心抽象、目标模型顺序与单进程优先策略。
+[核心架构](./architecture) · [Qwen2.5-Omni 接入实战](./Qwen2.5-Omni-3B-practice) · [五类模型全景](./model_landscape_and_agent_native)
 
----
+## LingBot-World 2.0 接入路线
 
-## Milestone 1：极简核心骨架 + `DummyOmni` 端到端闭环
+```mermaid
+flowchart TB
+    M1["M1 · 调度与执行　✓<br/>Stage → Engine → Runner"]
+    M2["M2 · 请求上下文　✓<br/>Session · Dense KV · Runtime Binding"]
+    M3["M3 · 模型适配　进行中<br/>CPU Mini Model · 33 帧"]
+    M4["M4 · 14B 真权重对齐<br/>固定相机轨迹 · 首次窗口淘汰"]
+    M5["M5 · 性能优化<br/>Paged KV · 峰值显存 · 吞吐与延迟"]
+    M1 --> M2 --> M3 --> M4 --> M5
+    classDef done fill:#dcfce7,stroke:#86b99a,color:#14532d
+    classDef active fill:#fef3c7,stroke:#d4af61,color:#78350f
+    classDef later fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class M1,M2 done
+    class M3 active
+    class M4,M5 later
+```
 
-- **目标**：不依赖任何大模型权重下载，先把整套 Stage 抽象、`Orchestrator`、`Connector` 和 `Async Chunk` 跑通并写好单测。
-- **计划文件**：
-  - `pyproject.toml`
-  - `nano_vllm_omni/config.py`（`StageExecutionType`, `StageConfig`, `PipelineConfig`）
-  - `nano_vllm_omni/payload.py`（`StagePayload`, `StageOutput`）
-  - `nano_vllm_omni/connector.py`（`BaseConnector`, `InProcessQueueConnector`）
-  - `nano_vllm_omni/orchestrator.py`（同步全量模式 + `async_chunk` 流式模式）
-  - `nano_vllm_omni/stages/base.py`, `ar_stage.py`, `gen_stage.py`
-  - `nano_vllm_omni/models/dummy_omni/`（3-Stage 玩具模型：Thinker → Talker → Code2Wav + Chunk Ramp 处理器）
-  - `examples/run_dummy_omni.py`
-  - `tests/test_pipeline.py`
-- **验收标准**：
-  - `pytest` 全通过：覆盖同步交接、`async_chunk` 边算边传、Chunk Ramp 窗口递增、多请求并发调度。
-  - `python examples/run_dummy_omni.py` 能打印出每个 Stage 的逐步推进时间线，直观看到流式重叠效果。
+## M3 · 从 Config 到首个视频请求
 
----
+```mermaid
+flowchart TB
+    C["3.1 · Config → KV Spec　✓"]
+    S["3.2 · Model State　下一步"]
+    T["3.3 · Causal Video DiT"]
+    A["3.4 · Camera Processor"]
+    D["3.5 · DMD Sampling<br/>4 次 Probe + 1 次 Clean Forward"]
+    V["3.6 · Streaming VAE"]
+    P["3.7 · Pipeline"]
+    E["3.8 · Engine"]
+    C --> S
+    S --> T
+    S --> A
+    T --> D
+    A --> D
+    D --> P
+    S --> V --> P
+    P --> E
+    E --> F["CPU 验收 · 3 秒内输出 3 个 Chunk<br/>9 + 12 + 12 = 33 帧"]
+    style C fill:#dcfce7,stroke:#86b99a,color:#14532d
+    style S fill:#fef3c7,stroke:#d4af61,color:#78350f
+    classDef later fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class T,A,D,V,P,E later
+    style F fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
+```
 
-## Milestone 2：首个真实语音模型（`Qwen3-TTS-1.7B`）+ 流式首包优化
-
-- **目标**：把框架接到真实权重上，打通 `Talker (AR) → Code2Wav (Gen)`，并实现可量化的首包延迟（TTFP）优化。
-- **关键任务**：
-  1. 编写参考脚本：先用 HuggingFace `transformers` 跑通 `Qwen3-TTS-1.7B` 生成基准 `.wav` 作为对齐标尺。
-  2. 实现 `nano_vllm_omni/models/qwen3_tts/`：`pipeline.py`、`model.py`（按 `model_stage` 加载 Talker / Code2Wav）、`processor.py`（`talker2code2wav` 同步与流式分块）。
-  3. 完善 `ARStage` 的真实 KV Cache（Paged/Block KV 或预分配静态 KV 池）与采样逻辑。
-  4. 开启 `Async Chunk` + `Chunk Ramp`（如 `[4, 8, 16, 25]` + `left_context`），对比同步模式与流式模式的 **TTFP / E2EL / RTF**。
-- **验收标准**：
-  - 生成音频可听且与 HF reference 一致；
-  - 流式模式 TTFP 显著低于整句同步模式，给出 5090 实测 Benchmark 数据表。
-
----
-
-## Milestone 3：三阶段全模态（`Qwen2.5-Omni-3B`）+ 单卡深度优化
-
-- **目标**：扩展到完整 `Thinker (AR + 视觉/音频编码) → Talker (AR) → Token2Wav (Gen)` 三阶段，攻克多模态输入和跨 Stage 隐藏状态传递。
-- **关键任务**：
-  1. 实现 `nano_vllm_omni/models/qwen2_5_omni/`：支持文本 + 图像/音频输入，双路最终输出（流式文本 + 流式音频）。
-  2. 复刻关键单机优化：
-     - Thinker → Talker 侧 `hidden_states` 与 `embeddings` 合并（减少搬运量）；
-     - `ARStage` Continuous Batching（支持多并发请求）；
-     - Decode 阶段 CUDA Graph 捕获与重放；
-     - 可选：Thinker Prefix Caching。
-- **验收标准**：
-  - 5090 上单卡稳定支持图文/语音输入并同步输出文本与语音；
-  - 记录开启 Continuous Batching / CUDA Graph / Async Chunk 前后的吞吐与延迟对比。
-
----
-
-## Milestone 4：异构扩展——接入 `DiffusionStage`
-
-- **目标**：证明同一套 `PipelineConfig` + `Orchestrator` 不仅能跑 AR/Vocoder，也能无缝驱动 Diffusion 范式。
-- **关键任务**：
-  1. 实现 `nano_vllm_omni/stages/diffusion_stage.py`（支持 step-wise 去噪循环、CFG Batching、可扩展 Step Cache 钩子）。
-  2. 接入一个轻量文生图模型（如 `SD3.5-Medium` / `FLUX.1-schnell` FP8），先跑通单 Stage 文生图。
-  3. 组合一条 2-Stage 异构流水线：`ARStage (Prompt 扩写) → DiffusionStage (生图)`。
-- **验收标准**：
-  - 两种流水线均通过同一 `Orchestrator` 驱动，成功出图；
-  - 可选补充：100 行 FastAPI 服务（`server.py`）与多进程 SHM/CUDA IPC Connector 实验分支。
-
----
-
-## 已拍板的技术选型（M0 决策记录）
-
-1. **首个真实目标模型**：直接对准 **`Qwen2.5-Omni-3B`**（3-Stage 完整多模态：`Thinker [AR] → Talker [AR] → Token2Wav [Gen]`）。
-2. **ARStage KV Cache 方案**：直接采用与 `/home/xujintao/intro/nano-vllm` 一致的 **Block-based PagedAttention**（`BlockManager` + `ARScheduler` + `OmniSequence`）。
-3. **调度主循环策略**：单进程内采用**下游优先（reverse stage order）单步轮询**，优先清空下游声码器与 Talker 队列以压低首包音频延迟（TTFP）。
-4. **详细接口契约**：见 [docs/interfaces.md](interfaces.md)。
+[通用框架能力](./LingBot-World#architecture) · [接入实战](./LingBot-World-practice) · [验收计划](./LingBot-World-integration)
