@@ -31,7 +31,7 @@ flowchart TB
 | 类别 | 模型示例 | 如何安排计算 | nano 当前状态 |
 |---|---|---|---|
 | 01 全模态语音 | [Qwen2.5-Omni](./Qwen2.5-Omni-3B-practice) | 两个 AR Stage 分别生成文本和 Codec Token，GenStage 解码音频 | 真权重已跑通 |
-| 02 图像扩散 | MiniMax-H3-Image | 一个 DiffusionStage 更新图像 Latent | 模型适配待实现 |
+| 02 图像扩散 | FLUX.2-klein-4B | 复用 `DiffusionStage`，由模型适配层处理 Latent Packing 和位置编码 | 模型适配待实现 |
 | 03 视频扩散 | LingBot-Video | 一个 DiffusionStage 更新带时间轴的视频 Latent | 已有拓扑和 DiT 测试 |
 | 04 统一理解与生成 | BAGEL-7B-MoT | ARStage 生成上下文 KV，DiffusionStage 复用 KV 去噪 | 规划中 |
 | 05 AR-Diffusion | [LingBot-World](./LingBot-World)、[Vidu-S3](./Vidu-S3/model) | 在单个扩散 Stage 内保留历史，逐 Chunk 输出 | 通用运行时已验证，模型接入程度不同 |

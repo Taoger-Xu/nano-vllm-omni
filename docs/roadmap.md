@@ -17,7 +17,7 @@ flowchart TB
     DIF -.-> PI["06 · VLA<br/>π0.5 · 规划"]
     AR -.-> B["04 · 理解与生成<br/>BAGEL-7B-MoT<br/>跨 Stage KV Transfer"]
     DIF -.-> B
-    DIF -.-> I["02 · 图像扩散<br/>MiniMax-H3-Image<br/>文生图与图像编辑"]
+    DIF -.-> I["02 · 图像扩散<br/>FLUX.2-klein-4B<br/>文生图与图像编辑"]
     classDef core fill:#dbeafe,stroke:#93b4db,color:#1e3a5f
     classDef done fill:#dcfce7,stroke:#86b99a,color:#14532d
     classDef active fill:#fef3c7,stroke:#d4af61,color:#78350f

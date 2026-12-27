@@ -15,7 +15,7 @@ import ModelLandscape from './components/ModelLandscape.vue'
 | 类别 | 架构范式 | 图中代表模型 | `nano-vllm-omni` 对应 Stage 拓扑 | nano 学习目标 |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. 全模态语音/交互模型** | 多段 AR + 声码器 | Qwen-Omni、MiMo、StepFun、Mistral (Voxtral)、GLM (GLM-TTS) | `ARStage → ARStage → GenerationStage` | **`Qwen2.5-Omni-3B`**（已接入✅） |
-| **2. 纯图像扩散模型** | DiT + VAE | MiniMax-H3-Image、Qwen-Image、FLUX | `DiffusionStage` | [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image)（规划） |
+| **2. 纯图像扩散模型** | DiT + VAE | FLUX.2-klein-4B、Qwen-Image、Z-Image-Turbo | `DiffusionStage` | [FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)（规划） |
 | **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（准备接入🚧） |
 | **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | [BAGEL-7B-MoT](https://huggingface.co/ByteDance-Seed/BAGEL-7B-MoT)（规划） |
 | **5. AR-Diffusion** | Chunk 间自回归，Chunk 内扩散 | LingBot-World、Vidu-S3 | `CausalDiffusionStage` | [LingBot-World](./LingBot-World-model) / [Vidu-S3](./Vidu-S3/model) |
@@ -46,18 +46,40 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 ### 类别 2：纯图像扩散模型（2D Diffusion / MMDiT）
 
-#### 模型结构图
+**FLUX.2-klein-4B · 规划中**　选用[蒸馏版 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)。先跑通 4 步文生图，再参考 [vLLM-Omni 的单图编辑示例](https://github.com/vllm-project/vllm-omni/blob/main/recipes/black-forest-labs/FLUX.2-klein.md) 加入参考图。
 
+```mermaid
+flowchart TB
+    P["Prompt"] --> T["Qwen3 Text Encoder"]
+    N["随机噪声"] --> L["Latent Packing"]
+    I["参考图 · 仅编辑"] -.-> E["VAE Encoder"]
+    E -.-> R["参考图 Tokens"]
+    subgraph D["DiffusionStage · 每次 step 推进一个去噪步"]
+        B["Double Stream Blocks<br/>图文独立投影 · Joint Attention"]
+        B --> S["Single Stream Blocks<br/>图文合并为一个序列"]
+        S --> F["目标图像预测 → Flow Matching Scheduler"]
+        F -->|"下一步的目标图像 Tokens"| B
+    end
+    T --> B
+    L --> B
+    R -.-> B
+    F -->|"采样完成"| U["Latent Unpacking → VAE Decoder"]
+    U --> O["输出图像"]
+    style B fill:#e8edfa,color:#24385d
+    style S fill:#f0eafa,color:#513a78
+    style F fill:#fff1d6,color:#795313
+    style O fill:#e4f3ed,color:#205440
+```
+
+| nano 执行入口 | 模型适配层职责 |
+|---|---|
+| `prepare_fn` | 编码 Prompt，初始化噪声、位置索引和采样时间表。编辑请求额外编码参考图。 |
+| `denoise_step_fn` | 用多轴 RoPE 编码位置，执行 DiT。每步只更新目标图像，参考图条件保持固定。 |
+| `decode_fn` | 将目标图像 Tokens 还原为空间网格，交给 VAE 解码。 |
+
+::: details 通用图像扩散架构
 ![Category 2: 2D Image Diffusion Model](../assets/diagrams/arch_2_image_diffusion.png)
-
-#### 核心优化技术
-- **单卡优化**：
-  - **Model-Level / Layer-wise CPU Offload**：Text Encoder、DiT、VAE 分阶段进出显存，8B–12B DiT 也能在 24GB 单卡流畅运行。
-  - **DiT 特征缓存（TeaCache / Cache-DiT / First-Block Cache）**：相邻去噪步隐状态变化极小时跳过部分 Transformer Block 计算，实现 1.5x–2.5x 免训练加速。
-  - **FP8 / INT8 权重量化 + FlashAttention / SDPA**：降低 Linear 带宽瓶颈。
-- **多卡优化**：
-  - **CFG 并行（CFG-P）**：Rank 0 算 `v_cond`，Rank 1 算 `v_uncond`，每步仅 1 次 `all_gather`，几乎线性 2x 提速且对模型零侵入。
-  - **Ulysses 序列并行（SP）**：超高分辨率（2K/4K）图像切分空间 token 序列。
+:::
 
 ---
 
@@ -140,7 +162,7 @@ flowchart TB
 | **AR 子系统** (`stages/ar/*`: PagedKVCache, BlockManager, Scheduler, Runner) | ~1,120 | ~1,300 | 补充 Hybrid Mask / 跨 Stage KV 导出接口（供第 4 类 BAGEL 使用） |
 | **Diffusion 通用积木** (`stages/diffusion_stage.py` + 通用 `offload` / `teacache` / `cfg_utils`) | ~120 | ~550 | 抽取 2D/3D/World 共用的 Offload 管理器、CFG 助手、简易 TeaCache |
 | **模型 1：`Qwen2.5-Omni-3B`**（全模态语音） | ~876 | ~876 | 已完成 ✅ |
-| **模型 2：纯图像扩散代表**（`MiniMax-H3-Image`） | 0 | ~450 | 复用 Diffusion 积木，仅写 `pipeline.py` + 极简 DiT + `engine.py` |
+| **模型 2：纯图像扩散代表**（`FLUX.2-klein-4B`） | 0 | ~450 | 复用 `DiffusionStage`，实现 Latent Packing、DiT 和采样流程 |
 | **模型 3：`LingBot-Video-1.3B`**（3D 视频扩散） | 0 | ~600 | `pipeline.py` (~45) + `transformer.py` (~280) + `engine.py` (~260) |
 | **模型 4：统一 AR+Diffusion 代表**（`BAGEL-7B-MoT`） | 0 | ~700 | `ARStage → DiffusionStage` 桥接 Processor + MoT 适配层 |
 | **模型 5：世界模型代表**（如 `LingBot-World` / 因果块视频） | 0 | ~750 | 相机位姿注入 + 因果块 KV Cache 滚动循环 + 流式 VAE |
