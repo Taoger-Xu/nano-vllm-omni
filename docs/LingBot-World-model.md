@@ -181,11 +181,11 @@ flowchart TB
 
 ### 2.4 Camera Embedding
 
-相机从 Chunk 0 的位姿向前移动。每个像素的 Plücker Ray 有 6 个分量，分别描述射线的力矩和方向。
+相机从 Chunk 0 的位姿向前移动。[Camera Processor](./LingBot-World-practice#camera) 为每个像素生成 6 个分量，依次为射线原点 XYZ 和单位方向 XYZ。
 
 ```mermaid
 flowchart TB
-    P["Forward · 位姿与内参"] --> R["3 个时间位置的射线<br/>1 × 6 × 3 × 480 × 832"]
+    P["Forward · 位姿与内参"] --> R["3 个 Latent Frame 的射线<br/>3 × 6 × 480 × 832"]
     R --> C["8 × 8 空间重排<br/>1 × 384 × 3 × 60 × 104"]
     C --> V["2 × 2 Camera Patch<br/>1 × 4680 × 1536"]
     V --> E["Camera Embedding<br/>1 × 4680 × 5120"]

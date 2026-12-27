@@ -425,7 +425,7 @@ Pipeline 的七个方法负责模型计算。需要独立 KV 的 Pipeline 另外
 |---|---|
 | 调度与执行 | 单活跃请求，Runner 可分别恢复多个 Session |
 | 存储与绑定 | Dense KV、Step 级绑定、全层提交与异常回滚 |
-| 模型适配 | Mini 测试已串起 Runner 和两层 Self-Attention，完整采样与解码仍待接入 |
+| 模型适配 | Mini 测试已串起 Runner 和完整 DiT，DMD 采样与解码仍待接入 |
 
 <span id="pipeline-integration"></span>
 <span id="pipeline-config"></span>
