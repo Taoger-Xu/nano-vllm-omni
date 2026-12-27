@@ -254,11 +254,65 @@ flowchart TB
     class R focus
 ```
 
-### 3.4 3D RoPE
+### 3.4 3D RoPE {#rope}
 
-Chunk 1 的时间坐标为 3–5，行坐标为 0–29，列坐标为 0–51。以展平索引 1560 为例，它是当前 Chunk 第二个 Latent Frame的第一个 Patch，坐标为 `(4, 0, 0)`。
+**每个 Token 在哪里？** Patch Embedding 把三维网格展平为 4680 个 Token，每个 Token 有 5120 维特征。3D RoPE 沿用同一展平顺序，为每个位置确定时间、行、列三个坐标。
 
-3D RoPE 按三个坐标旋转 Q、K 的对应通道，形状仍为 `[1,4680,40,128]`。同一 Chunk 的四次 Probe 共用这些位置，变化的是扩散 Timestep。
+```mermaid
+flowchart TB
+    A["Latent Input<br/>1 × 36 × 3 × 60 × 104"] --> B["Conv3d<br/>Patch Size = 1 × 2 × 2"]
+    B --> C["Patch Grid<br/>1 × 5120 × 3 × 30 × 52"]
+    C --> T["Temporal<br/>3"]
+    C --> H["Height<br/>30"]
+    C --> W["Width<br/>52"]
+    T --> F["Flatten + Transpose"]
+    H --> F
+    W --> F
+    F --> O["Hidden States<br/>1 × 4680 × 5120"]
+    style C fill:#e8edfa,color:#24385d
+    style T fill:#fff1d6,color:#795313
+    style H fill:#e4f3ed,color:#205440
+    style W fill:#f0eafa,color:#513a78
+```
+
+Chunk 1 从 Latent Frame 3 开始。对 Chunk 内的展平索引 `i`，列变化最快，每 52 个 Token 换行，每 1560 个 Token 进入下一个 Latent Frame。
+
+```python
+t = start_frame + i // (30 * 52)  # Chunk 1 的 start_frame 为 3
+h = (i // 52) % 30
+w = i % 52
+```
+
+| 索引 | 坐标 (T, H, W) | 位置 |
+|---:|---|---|
+| 0 | (3, 0, 0) | Latent Frame 3 的第一个 Patch |
+| 1559 | (3, 29, 51) | Latent Frame 3 的最后一个 Patch |
+| **1560** | **(4, 0, 0)** | **Latent Frame 4 的第一个 Patch** |
+| 4679 | (5, 29, 51) | Latent Frame 5 的最后一个 Patch |
+
+**三个坐标如何作用于 Q、K？** 每个 Head 的 128 维按时间、行、列分成三段。每两个相邻通道组成一对，在对应坐标决定的角度上旋转。
+
+```mermaid
+flowchart TB
+    D["Head Dimension<br/>128"]
+    D --> T["Temporal RoPE<br/>44 维"]
+    D --> H["Height RoPE<br/>42 维"]
+    D --> W["Width RoPE<br/>42 维"]
+    T --> TP["22 对旋转分量"]
+    H --> HP["21 对旋转分量"]
+    W --> WP["21 对旋转分量"]
+    TP --> R["64 对旋转分量"]
+    HP --> R
+    WP --> R
+    style T fill:#e8edfa,stroke:#879bc9,color:#24385d
+    style H fill:#e4f3ed,stroke:#79aa97,color:#205440
+    style W fill:#f0eafa,stroke:#a28ac6,color:#513a78
+    style R fill:#fff1d6,stroke:#cda75a,color:#795313
+```
+
+以索引 1560 为例，时间分量按位置 4 旋转，行、列坐标均为 0，空间分量保持不变。将三个轴的旋转参数拼接，得到两张 `[4680,64]` 的 Cos、Sin 表，40 个 Head 共享。
+
+Q、K 旋转前后均为 `[1,4680,40,128]`，V 不参与旋转。同一 Chunk 的四次 Probe 和一次 Clean Forward 共用位置表，扩散 Timestep 随调用变化。
 
 ### 3.5 Causal Self-Attention {#attention}
 
