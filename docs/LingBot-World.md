@@ -405,35 +405,83 @@ $$
 
 ## 4. 工程与抽象 {#architecture}
 
-### 4.1 从 User Request 到 Video Chunk {#nano-runtime}
+第 3 节从一个请求推导出框架需要的能力。这里按开发顺序把它们组合起来。**M1 让请求能逐步执行，M2 让历史能跨步保留，M3 让 LingBot-World 在这套框架中完成计算。**
 
-下图展示模型接入后的目标架构。上半部分负责通用调度和资源管理，下半部分负责 LingBot-World 的模型计算。
+| 阶段 | 核心问题 | 当前验证范围 |
+|---|---|---|
+| [M1 · 调度与执行](#runtime-m1) | 如何执行一步、返回一个 Chunk、结束一个请求？ | 已用测试 Pipeline 验证调度和输出时机 |
+| [M2 · KV 生命周期](#runtime-m2) | 如何在多次调用之间保存正确的历史？ | 已用两层 CPU Attention 验证真实 KV 读写和回收 |
+| [M3 · 模型适配](#runtime-m3) | 如何接入相机条件、DiT、DMD 与流式 VAE？ | 待实现，先对齐固定轨迹，再验证实时输入 |
+
+### 总体架构：从 User Request 到 Video Chunk {#nano-runtime}
 
 <LingBotFlow kind="runtime" />
 
-- **调度** · `LingBotWorldEngine` 装配模型并提交请求。Orchestrator 推进 Stage，Stage 维护 Chunk 编号和去噪进度。
-- **执行** · `ARDiffusionEngine` 通过 [Executor 契约](./LingBot-World-integration#executor) 调用后端。单卡路径直接用 Runner 实现 Executor 接口。Runner 根据请求的目标 Chunk 数和模型的 KV 规格分配缓存。每次执行只绑定当前请求的 `ARDiffusionKVState`。解绑后历史仍保留，结束、取消或失败时才释放。
-- **计算** · `LingBotDMDBlockRunner` 调用 Transformer 与 Scheduler，完成采样和 Clean KV Commit。`WanStreamingDecoder` 保留时序状态并输出 Video Chunk。
+图中 `LocalExecutor` 代表单卡执行路径，nano 由 Runner 直接实现 Executor 接口。虚线连接的 `DistributedExecutor` 和 `PagedVideoKVCache` 留作扩展。下方的 LingBot-World 模型适配层是 M3 的目标。
 
-### 4.2 Pipeline 的复用边界
+### 4.1 M1 · 如何把双层循环拆成一次次调度？ {#runtime-m1}
+
+[第 2 节的双层循环](#_2-1-ar-diffusion-推理机制)每完成一个 Chunk 才交出控制权。M1 将循环位置保存在 `CausalDiffusionRequestState` 中，让 Orchestrator 每次调用 Stage 时只推进一个去噪 Step。
+
+#### 一条命令如何往返？
+
+| 顺序 | 组件 | 以第 6 次调度为例 |
+|---|---|---|
+| 1 | `CausalDiffusionStage` | 从请求 A 的进度生成 `StepCommand(A, 1, 1)`，执行 Chunk 1 的第二次预测 |
+| 2 | `ARDiffusionEngine` | 通过 [Executor 接口](./LingBot-World-integration#executor) 将命令交给单卡 Runner |
+| 3 | `ARDiffusionModelRunner` | 按 A 查找 Session，校验位置，调用 Pipeline 完成预测和 Latent 更新 |
+| 4 | `ARDiffusionStepResult` | Runner 返回 `chunk_finished=False`，没有输出 Payload |
+| 5 | `CausalDiffusionStage` | 将下一步更新为 `(1, 2)`，本轮向 Orchestrator 返回空列表 |
+
+第 8 次调度时，Pipeline 完成 Chunk 1 的最后一次更新和解码。Runner 返回 `chunk_finished=True` 和 Payload。Stage 交付帧 9–20，保留 Session，下一次从 `(2, 0)` 开始。
+
+#### 哪些职责可以跨模型复用？
 
 <ARDiffusionArchitecture />
 
-图中蓝色的 `ARDiffusionPipelineProtocol` 是 Python 类型契约。运行时，Runner 直接调用具体 Pipeline，没有额外一次网络计算或消息转发。虚线只描述接口与实现的关系，Vidu S3 与 DreamZero 是后续验证接口通用性的候选。
+`ARDiffusionPipelineProtocol` 约定 Runner 可以调用哪些方法。运行时 Runner 直接调用具体 Pipeline。图中的 Vidu S3 和 DreamZero 是候选适配对象。
 
-| 抽象 | 解决的问题 | 以 Chunk 1 为例 |
+M1 的测试可以让替身 Pipeline 每四步报告一次完成，检查 12 次调度是否只在第 4、8、12 次产生输出。**输出时机正确，仍需验证每次预测读到的历史内容。** 这是 M2 的任务。
+
+### 4.2 M2 · 如何让每个请求持续读到自己的历史？ {#runtime-m2}
+
+沿用第 6 次调度。命令 `(A, 1, 1)` 只指定执行位置。Runner 从 A 的 Session 中取出模型状态与 KVState，模型在本次绑定范围内读取 Chunk 0 的历史。
+
+<LingBotFlow kind="runner" />
+
+#### 从存储规格到资源释放
+
+| 抽象 | 谁负责 | 何时生效 |
 |---|---|---|
-| `Orchestrator` | 哪些 Stage 有待处理请求，输出交给谁 | 调用 Stage，将最终输出阶段返回的帧封装为 `OmniOutput` |
-| `CausalDiffusionStage` | 该继续去噪、交付一个 Chunk 还是结束请求 | 收到 Runner 解码后的结果，交付帧 9–20，并将进度切到 Chunk 2 |
-| `CausalDiffusionRequestState` | 两次调度之间保留什么进度 | `chunk_idx=1`，`step_in_chunk=2` 表示 Chunk 1 已完成两步 |
-| `VideoKVCache` | 哪些历史能被后续计算读取 | 四次预测都读取 Chunk 0 的 KV |
-| `LingBotWorldPipeline` | 模型怎样计算 | 把位姿转为射线特征，执行 DMD 采样并解码 |
+| [KV 规格与容量](#m2-spec) | Pipeline 提供 `ARDiffusionKVCacheSpec`，Runner 从请求读取目标 Chunk 数 | Runner 初始化时获取规格，请求首次执行时分配 `DenseVideoKVCache` |
+| [Session 与绑定](#kv-binding-scope) | Session 持有 `ARDiffusionKVState`，Runner 通过 `ARDiffusionKVCapability` 让 Pipeline 临时访问它 | 每步进入时绑定，正常返回或异常退出时解绑 |
+| [读写与提交](#m2-commit) | Pipeline 决定何时写入，`VideoKVCache` 规定读写接口，Dense 实现检查各层是否写齐 | Probe 只能读已提交历史，Clean Forward 逐层暂存，全部成功后统一提交 |
+| [资源回收](#m2-runner) | Runner 关闭模型状态并释放 Cache | 请求完成、取消、执行失败或关闭执行后端时 |
 
-### 4.3 为什么单个 forward 不够？
+#### 如何验证读到的确实是上一段历史？
 
-仓库现有的 [DiffusionTransformerProtocol](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/stages/diffusion_stage.py) 约定一次主干前向。普通扩散请求完成整轮去噪后就能结束。视频世界模型每轮完成后还要提交历史、输出部分结果，并继续处理下一个 Chunk。
+开发工作区的 `tests/test_ar_diffusion_integration.py` 用两层 CPU Attention 跑通同一条调度路径。每次 Clean Forward 保存一份独立的 K、V 快照。后续每次前向都把 Cache 返回的历史与这些快照逐层、逐元素比较。
 
-如果把这些步骤直接放进通用 Stage，Stage 就必须理解相机投影、DMD 更新公式和 Wan VAE 的卷积缓存。将它们留在 Pipeline，Runner 通过以下七个方法管理模型状态并推进计算。
+| 输入规模 | 每个 Chunk 的 Token 数 | 三次提交后的可读 Token 数 |
+|---|---:|---|
+| CPU 测试，4 Tokens / Latent Frame | 12 | 12 → 24 → 36 |
+| 480 × 832 模型设计值，1,560 Tokens / Latent Frame | 4,680 | 4,680 → 9,360 → 14,040 |
+
+CPU 测试记录了 12 次 Probe、3 次 Clean Forward 和 3 次提交。测试用简化采样和解码产生 9、12、12 帧，验证了数据流和输出形状。真实画面的数值与时序连续性留给 M3 验证。
+
+### 4.3 M3 · 如何把 LingBot-World 接入通用执行层？ {#runtime-m3}
+
+普通扩散的 [DiffusionTransformerProtocol](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/stages/diffusion_stage.py) 描述一次主干前向。LingBot-World 还要在首个 Chunk 编码条件、在后续 Chunk 更新相机、在末步提交历史并连续解码。这些操作由模型适配层实现，Stage 继续使用 M1 的命令和结果。
+
+<LingBotFlow kind="pipeline" />
+
+#### 第一步：将模型配置和用户请求交给框架
+
+- `LingBotWorldEngine` 负责装配 Pipeline 和 Stage。适配层将 33 帧换算成 3 个 Chunk，把目标长度和每个 Chunk 的去噪步数写入 `StagePayload.metadata`。
+- `LingBotWorldPipeline` 根据模型配置和输入尺寸声明 KV 规格，并提供绑定入口。DiT 的每层 Attention 从绑定状态中取得当前层的历史，复用 M2 的读写与提交规则。
+
+#### 第二步：实现 Pipeline 的七个方法
+
 
 | nano Pipeline 接口 | 调用边界 | LingBot-World 的实现职责 |
 |---|---|---|
@@ -445,7 +493,11 @@ $$
 | `post_decode` | 当前 Chunk 去噪完成 | 提交干净 KV，推进流式 VAE 并返回视频 |
 | `close_session` | 结束、取消或异常 | 清理模型侧状态，Runner 回收缓存资源 |
 
-以 Chunk 1 的第二次预测为例，Stage 从请求状态读到 `chunk_idx=1`、`step_in_chunk=1`，将请求交给 Runner。Runner 绑定 KV 后调用 `pipeline.denoise_step(state)`。具体 Pipeline 取出相机条件、当前 Latent 和已提交 KV，完成一次 DiT 前向。在 nano 中，`step_scheduler` 更新 Latent 并返回 `False`。Runner 记录下一条合法命令的位置 `(1, 2)`，Stage 收到未完成信号后将自己的 `step_in_chunk` 推进到 2。此时没有视频输出，也不增加持久历史长度。
+#### 第三步：用相同请求验证模型行为
+
+先固定首帧、初始噪声和相机轨迹，检查每个 Chunk 的 Latent、提交的 KV 和解码帧。再只改变 Chunk 2 的相机动作，验证前两个 Chunk 保持不变、第三个 Chunk 的预测发生变化。最后将预设动作换成运行时输入，检查动作是否在约定的 Chunk 边界生效。
+
+[上游 Pipeline](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/pipeline.py) 与 [DMD Block](https://github.com/vllm-project/vllm-omni/blob/a25233251b48ae41a9f417cfe911042d63460711/vllm_omni/diffusion/models/lingbot_world/dmd_block.py) 提供模型计算的参考实现。14B 权重的逐层数值对齐属于后续里程碑。
 
 ## 5. vLLM-Omni 的特性
 
@@ -545,7 +597,7 @@ return [output]
 
 实时输入还需接通 `BaseStage.update_request()` 与模型侧的动作处理。按[第 3 节](#m2-runtime)的设计，请求入口先记录事件，Pipeline 在准备下一个 Chunk 时取用。
 
-上述 33 帧请求的验收目标是 **12 次 Stage 调度、15 次 DiT 前向、3 次 VAE 解码**，依次输出 9、12、12 帧。通用调度测试可验证请求进度。前向次数和帧数还需接入模型后验证。
+上述 33 帧请求的验收目标是 **12 次 Stage 调度、15 次 DiT 前向、3 次 VAE 解码**，依次输出 9、12、12 帧。[M2 的 CPU 测试](#runtime-m2)已用简化模型验证这一顺序，M3 将用 LingBot-World 的计算模块复验。
 
 ### 对齐实验
 

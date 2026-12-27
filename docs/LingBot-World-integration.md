@@ -314,9 +314,9 @@ WanStreamingDecoder 在同一请求内延续时间卷积特征。首个 Chunk �
 
 | 阶段 | 交付内容 | 验收条件 |
 |---|---|---|
-| M1 | 迷你 DiT、相机调制、DMD 更新 | 单个 Chunk 前向形状正确，输出有限，修改相机条件能改变预测 |
-| M2 | CausalDiffusionStage、连续 KV | 3 个 Chunk 共 12 次调度、15 次主干前向、3 次提交，历史长度只在提交时变化 |
-| M3 | 动作更新与流式 VAE | CPU 迷你闭环在 3 秒内输出 9、12、12 帧，取消后新请求状态独立 |
+| [M1](./LingBot-World#runtime-m1) | Stage、Engine、Runner 与 Pipeline 执行契约 | 3 个 Chunk 共 12 次调度，第 4、8、12 次输出，仅最后一次结束请求 |
+| [M2](./LingBot-World#runtime-m2) | Session、连续 KV、运行时绑定与回收 | CPU 小型 Pipeline 执行 12 次 Probe、3 次 Clean Forward 和 3 次提交，历史逐元素一致，异常与取消后释放资源 |
+| [M3](./LingBot-World#runtime-m3) | 模型配置、迷你 DiT、相机调制、DMD、流式 VAE 与动作更新 | 单个 Chunk 前向形状正确、输出有限，改变动作能影响对应预测，CPU 迷你闭环在 3 秒内输出 9、12、12 帧，取消后新请求状态独立 |
 | M4 | 14B 权重、位置与窗口、相机历史 | 固定官方轨迹逐层对齐，覆盖 Chunk 1 及第一次窗口淘汰 |
 | M5 | 分页 KV、性能分析 | 同一条件下验证输出一致性，再比较峰值显存、吞吐和延迟 |
 
