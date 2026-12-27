@@ -45,7 +45,70 @@ flowchart TB
 
 ## 1. 模型架构 {#architecture}
 
+一次 Probe 需要五类输入。下表列出每类输入的作用和对应组件。
+
+| 输入 | 需要解决的问题 | 对应组件 |
+|---|---|---|
+| Noisy Latent + Image Condition | 当前需要去噪的内容是什么 | Patch Embedding |
+| Timestep | 当前处于哪个噪声水平 | Time Embedding |
+| Prompt | 需要生成什么内容 | Text Embedding |
+| Camera Actions | 相机应该如何运动 | Camera Processor |
+| History KV | 之前生成了什么 | KV Cache |
+
 <LingBotFlow kind="model" />
+
+### 三种 Embedding 如何进入 DiT？ {#embeddings}
+
+以 Chunk 1 为例，**Patch Embedding 决定要更新的 4680 个视频位置，Timestep Embedding 为每帧提供噪声水平信息，Text Embedding 提供每个位置可以查询的文本特征。**
+
+```mermaid
+flowchart TB
+    X["Noisy Latent + Image Condition<br/>1 × 36 × 3 × 60 × 104"] --> P["Patch Embedding<br/>Conv3d → Flatten"]
+    P --> H["Video Hidden States<br/>1 × 4680 × 5120"]
+    T["Timestep · 1 个值"] --> S["逐帧展开 → Sinusoidal<br/>1 × 3 × 256"]
+    S --> E["Time Embedding<br/>1 × 3 × 5120"]
+    E --> M["Time Projection<br/>1 × 3 × 6 × 5120"]
+    U["UMT5 输出<br/>1 × 512 × 4096"] --> TX["Text Embedding<br/>Linear → GELU → Linear"]
+    TX --> C["Text Condition<br/>1 × 512 × 5120"]
+    H --> B["Transformer Block × 40"]
+    M -->|"调制 Self-Attention 和 FFN"| B
+    C -->|"Cross-Attention 的 K、V 来源"| B
+    B --> O["Output Head"]
+    E -->|"调制输出层"| O
+    O --> Y["Unpatchify → Prediction<br/>1 × 16 × 3 × 60 × 104"]
+    class P,E,TX focus
+    class H,M,C history
+```
+
+每次 Probe 都更新 Latent 和 Timestep。三个 Chunk 共用同一条 Prompt，因此文本投影和各层的文本 K、V 可以复用。图中省略了[相机调制](#conditions)和[历史 KV](#attention)。
+
+### 一次 Probe 的前向过程 {#probe-forward}
+
+下面用 nano 的方法名表示计算顺序。三个 `embed_*` 方法已实现，Block 和输出路径为伪代码。这里展开文本投影，省略缓存命中分支。
+
+```python
+def forward(model_state):
+    x = torch.cat([model_state.latents, model_state.image_condition], dim=1)
+    hidden_states = transformer.embed_patches(x)
+
+    timestep = torch.as_tensor(model_state.timestep, device=x.device)
+    time_embedding, modulation = transformer.embed_timestep(
+        timestep, batch_size=1
+    )
+    text_condition = transformer.embed_text(model_state.prompt_embeds)
+
+    # 每层通过 Runtime Binding 读取本层已提交的历史 KV。
+    for block in transformer.blocks:
+        hidden_states = block(
+            hidden_states, modulation, text_condition,
+            model_state.camera_condition,
+        )
+
+    patches = transformer.head(hidden_states, time_embedding)
+    return unpatchify(patches, grid=(3, 30, 52))
+```
+
+40 层 Block 依次更新同一组视频 Token。输出的 Prediction 交给 [DMD Scheduler](#chunk-forward) 更新 Latent，四次 Probe 期间可读的历史始终是 Chunk 0 的 4680 个 Token。
 
 ### 两条时间轴 {#chunk-loops}
 
@@ -192,22 +255,28 @@ flowchart TB
 
 ### Text Cross-Attention · 森林道路与阳光 {#text}
 
-[上游文本编码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L1696-L1724)将 Prompt 补齐至 512 个位置。512 是填充后的长度，包含 Padding。
+[上游文本编码](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/diffusion/models/lingbot_world/pipeline.py#L1696-L1724)将「森林道路与阳光」补齐至 `L = 512` 个位置，包含 Padding。UMT5 输出每个位置的 4096 维特征，`embed_text()` 将它投影到 5120 维。
 
 ```mermaid
 flowchart TB
-    T["森林道路与阳光"] --> ID["Input IDs · Attention Mask<br/>各 1 × 512"]
-    ID --> U["UMT5 Encoder<br/>1 × 512 × 4096"]
-    U --> TX["Text Projection<br/>Linear → GELU → Linear<br/>1 × 512 × 5120"]
-    TX --> K["文本 K、V<br/>各 1 × 512 × 40 × 128"]
-    Q["视频 Q<br/>1 × 4680 × 40 × 128"] --> A["Cross-Attention<br/>每个 Head · 4680 × 512"]
+    X["Video Hidden States<br/>1 × 4680 × 5120"] --> Q["Query<br/>1 × 4680 × 40 × 128"]
+    T["Text Condition<br/>1 × L × 5120"] --> K["Key<br/>1 × L × 40 × 128"]
+    T --> V["Value<br/>1 × L × 40 × 128"]
+    Q --> A["Cross-Attention<br/>每个 Head · 4680 × L"]
     K --> A
-    A --> O["合并 Head · 投影 · 残差<br/>1 × 4680 × 5120"]
-    class U,TX,A focus
-    class O history
+    V --> A
+    A --> O["合并 Head → 输出投影<br/>1 × 4680 × 5120"]
+    style X fill:#e8edfa,stroke:#879bc9,color:#24385d
+    style T fill:#e4f3ed,stroke:#79aa97,color:#205440
+    style A fill:#fff1d6,stroke:#cda75a,color:#795313
 ```
 
-3 个 Chunk 共用同一条 Prompt。Chunk 1 中，Self-Attention 每个 Query 读取 9360 个视频位置，Cross-Attention 则读取 512 个文本位置。
+**为什么输出仍有 4680 个位置？** 每个视频 Query 对 512 个文本 Key 计算权重，再对对应的 Value 加权求和，得到一个输出向量。合并 40 个 Head 后，每个位置恢复到 `40 × 128 = 5120` 维，可以与视频输入做残差相加。
+
+| Chunk 1 的 Attention | Query 来源 | Key、Value 来源 | 每个 Head 的分数矩阵 |
+|---|---|---|---|
+| Self-Attention | 当前视频 Token | Chunk 0 历史 + Chunk 1 当前 Token | `4680 × 9360` |
+| Cross-Attention | 相机调制后的视频 Token | 固定 Prompt 的文本特征 | `4680 × 512` |
 
 ### FFN 与 Output Head {#head}
 
