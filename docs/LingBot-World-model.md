@@ -12,6 +12,27 @@ import WorldFigure from './components/WorldFigure.vue'
 
 给定首帧、Prompt 和相机动作，模型每次生成一个 Chunk。**Chunk 内执行扩散，Chunk 间通过历史 KV 自回归。**
 
+**Offline Replay 示例**　以森林道路的 `demo.png` 为首帧，预设三个 Chunk 的相机动作依次为静止、前进、右转。图中的 `output.mp4` 表示预期输出。
+
+```mermaid
+flowchart TB
+    I["demo.png<br/>480 × 832"] --> VE["Wan VAE Encoder"]
+    T["Text Prompt<br/>森林道路与阳光"] --> TE["UMT5 Text Encoder"]
+    A["Camera Actions<br/>Static → Forward → Turn Right"] --> CP["Camera Processor"]
+
+    VE --> IC["Image Condition"]
+    TE --> TC["Text Condition"]
+    CP --> CC["Camera Condition"]
+
+    IC --> M["LingBot-World 2.0"]
+    TC --> M
+    CC --> M
+    M --> V["output.mp4<br/>33 Frames"]
+
+    class M focus
+    class V history
+```
+
 以 [14B Checkpoint](https://huggingface.co/robbyant/lingbot-world-v2-14b-causal-fast-diffusers/blob/59cccf49f2d2dd27418ae7a04b82b10868d455c2/transformer/config.json) 的单卡路径为例。分辨率为高 480 × 宽 832，`B` 表示 Batch Size，`L` 表示文本序列长度。
 
 ## 1. 模型架构 {#architecture}
