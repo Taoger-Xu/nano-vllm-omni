@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 616" width="1200" height="616" role="img" aria-labelledby="title desc">
+<title id="title">Vidu-S3 Avatar Pro · Token Projections 与 DiT Backbone</title>
+<desc id="desc">参考图与当前视频的 Latent、由 DAC 和 Wav2Vec2 编码的语音、由 T5Gemma 编码的 Prompt 分别投影到 4096 维。29 个 DiT Block 通过分块因果注意力交换信息，视频分支从第二层起使用 MoE。</desc>
+<defs>
+<style>
+text{font:17px system-ui,sans-serif;fill:#203751;text-anchor:middle}
+.title{font-size:20px;font-weight:700;text-anchor:start}
+.h{font-weight:650}.small{font-size:15px;fill:#486079}
+.v{fill:#e4f3ed;stroke:#7fb2a0}.a{fill:#fff1d6;stroke:#d4ab61}.t{fill:#f0eafa;stroke:#ae99ce}.d{fill:#e8edfa;stroke:#91a7d5}
+.link{fill:none;stroke:#637a94;stroke-width:2;marker-end:url(#arrow)}
+</style>
+<marker id="arrow" orient="auto" markerWidth="6" markerHeight="7" refX="5" refY="3"><path d="M0 0 6 3 0 6Z" fill="#637a94"/></marker>
+<g id="tokens">
+<rect width="10" height="38" rx="4"/><rect x="15" width="10" height="38" rx="4"/><rect x="30" width="10" height="38" rx="4"/><rect x="45" width="10" height="38" rx="4"/><rect x="60" width="10" height="38" rx="4"/><rect x="75" width="10" height="38" rx="4"/>
+</g>
+</defs>
+<rect width="1200" height="616" rx="18" fill="#f7f9fc"/>
+<rect x="16" y="16" width="660" height="584" rx="15" fill="#fff" stroke="#d4deea"/>
+<rect x="692" y="16" width="492" height="584" rx="15" fill="#fff" stroke="#d4deea"/>
+<text x="40" y="54" class="title">01　Token Projections</text>
+<text x="716" y="54" class="title">02　DiT Block × 29</text>
+<text x="570" y="53" class="small">Hidden Size 4096</text>
+<text x="1092" y="53" class="small">Avatar Pro</text>
+<path d="M40 75H650 M716 75H1160 M40 258H651 M40 424H651" stroke="#dbe4ee"/>
+<g class="link">
+<path d="M303 134H344V169H378"/><path d="M303 206H344V169H378"/>
+<path d="M514 169H552"/><path d="M645 169H721"/>
+<path d="M162 339H182V306H202"/><path d="M162 339H182V378H202"/>
+<path d="M332 306H350V342H378"/><path d="M332 378H350V342H378"/>
+<path d="M514 342H552"/><path d="M645 342H721"/>
+<path d="M162 509H202"/><path d="M332 509H378"/><path d="M514 509H552"/><path d="M645 509H721"/>
+<path d="M888 207H925"/><path d="M888 342H925"/><path d="M888 509H925"/>
+<path d="M806 135V156"/><path d="M1040 135V156"/><path d="M927 114H907V184H889"/>
+</g>
+<text x="92" y="148" class="h">Video</text>
+<g fill="#c5e6dc" stroke="#599681">
+<rect x="65" y="166" width="62" height="43" rx="5"/><rect x="59" y="172" width="62" height="43" rx="5"/><rect x="53" y="178" width="62" height="43" rx="5" fill="#e4f3ed"/>
+<path d="M61 211 77 194 88 204 96 197 108 211Z"/><circle cx="99" cy="189" r="4"/></g>
+<rect class="v" x="146" y="108" width="157" height="52" rx="9"/><text x="224" y="140">Reference Latent</text>
+<rect class="v" x="146" y="180" width="157" height="52" rx="9"/><text x="224" y="212">Noisy Latent</text>
+<rect class="v" x="380" y="132" width="134" height="74" rx="10"/>
+<text x="447" y="162" class="h">Video</text><text x="447" y="187">Projection</text>
+<use href="#tokens" x="557" y="150" fill="#479684"/><text x="599" y="218" class="small">Video Tokens</text>
+<text x="101" y="307" class="h">Speech</text>
+<path stroke="#c38940" stroke-linecap="round" stroke-width="5" d="M49 335v8 M57 328v22 M65 319v40 M73 329v20 M81 311v56 M89 326v26 M97 331v16 M105 320v38 M113 326v26 M121 313v52 M129 324v30 M137 329v20 M145 335v8"/>
+<text x="101" y="394" class="small">External audio</text>
+<rect class="a" x="204" y="281" width="128" height="50" rx="9"/><text x="268" y="312">DAC · 64</text>
+<rect class="a" x="204" y="353" width="128" height="50" rx="9"/><text x="268" y="384" class="small">Wav2Vec2 · 768</text>
+<rect class="a" x="380" y="305" width="134" height="74" rx="10"/><text x="447" y="335" class="h">Audio</text><text x="447" y="360">Projection</text>
+<use href="#tokens" x="557" y="323" fill="#d6a34f"/><text x="599" y="391" class="small">Speech Tokens</text>
+<text x="101" y="474" class="h">Text</text>
+<path d="M56 498H146 M56 509H125 M56 520H108" stroke="#9077b7" stroke-width="5" stroke-linecap="round"/><text x="101" y="557" class="small">Prompt</text>
+<rect class="t" x="204" y="482" width="128" height="54" rx="9"/><text x="268" y="515">T5Gemma</text>
+<rect class="t" x="380" y="472" width="134" height="74" rx="10"/><text x="447" y="502" class="h">Text</text><text x="447" y="527">Projection</text>
+<use href="#tokens" x="557" y="490" fill="#9c86bf"/><text x="599" y="558" class="small">Text Tokens</text>
+<rect class="d" x="723" y="93" width="165" height="42" rx="9"/><text x="805" y="120">Cached History</text>
+<rect class="d" x="927" y="93" width="228" height="42" rx="9"/><text x="1041" y="120">Timestep Modulation</text>
+<rect class="d" x="723" y="158" width="165" height="394" rx="12"/>
+<text x="805" y="310" class="h">Joint</text><text x="805" y="337" class="h">Attention</text><text x="805" y="378">Block-causal</text><text x="805" y="404" class="small">32 heads × 128</text>
+<rect class="v" x="927" y="158" width="228" height="125" rx="10"/><text x="1041" y="186" class="h">Video FFN</text>
+<text x="1041" y="213">Block 1 · Dense</text><text x="1041" y="239">Blocks 2–29 · MoE</text><text x="1041" y="264" class="small">Top 8 of 256 experts</text>
+<rect class="a" x="927" y="305" width="228" height="74" rx="10"/><text x="1041" y="336" class="h">Audio FFN</text><text x="1041" y="361">Dense</text>
+<rect class="t" x="927" y="472" width="228" height="74" rx="10"/><text x="1041" y="503" class="h">Text FFN</text><text x="1041" y="528">Dense</text>
+</svg>
