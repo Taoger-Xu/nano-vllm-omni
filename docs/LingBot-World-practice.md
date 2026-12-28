@@ -298,202 +298,82 @@ flowchart TB
 
 `tests/test_lingbot_world_forward.py` 用非方形网格验证 FP32 和 BF16 的 15 次 Forward。测试用简单更新代替 DMD。即使所有 Layer 都已写入 Pending KV，Output Head 抛出异常时，本次写入仍会回滚。
 
-## 04 · Camera Processor：从动作到相机条件 {#camera}
+## 04 · Camera Processor {#camera}
 
 **用户按下 W 键之后，LingBot-World 如何让画面产生向前移动的效果？**
 
-```mermaid
-flowchart LR
-    A["Camera Actions<br/>用户想做什么"]
-    B["Camera Pose<br/>相机在哪里，朝向哪里"]
-    C["Camera Condition<br/>Transformer 接收什么"]
+以森林道路为例。按住 W 时，相机沿当前朝向的水平分量前进。Camera Processor 根据相邻位姿和相机内参生成每个像素的射线，再将射线重排成与视频 Latent 对齐的 `camera_condition`。
 
-    A --> B --> C
+[![从 W 键到相机前进，展示三个 Latent Frame 的位姿、射线编码和森林道路视角变化](/lingbot-camera-forward.svg)](/lingbot-camera-forward.svg)
 
-    style A fill:#e8edfa,color:#24385d
-    style B fill:#fff1d6,color:#795313
-    style C fill:#e4f3ed,color:#205440
-```
+Transformer 在每层 Self-Attention 后用相机条件调制视频特征，引导去噪。解码后，路边近处的树会逐渐变大并向两侧移动。图中是预期视角变化示意。
 
-W 让相机沿当前朝向在水平面上前进。Camera Processor 将相邻位姿的变化编码成每个像素的射线。Transformer 在每层 Self-Attention 之后，用相机特征逐 Token 调整视频特征，引导去噪过程生成向前移动的视角。
+**当前进度**　nano 用 Offline Replay 模拟按键。下文的动作解析和 [Transformer 相机调制](#dit) 已实现，位姿积分与射线编码待接入。
 
-沿用 `demo.png`、森林道路的 Prompt 和固定 Seed。**Offline Replay** 用预设脚本模拟按键，生成目标为 33 个 RGB Frame。以 Chunk 1 为例，输入和目标张量如下。
+### 4.1 动作脚本如何组织？
+
+`CameraActionScript` 保存整个 Request 的动作。每个 Chunk 对应一组 `CameraActionFrames`，其中每个 Latent Frame 都有独立的按键组合。
 
 ```python
-# 用户为整个 Request 指定三个 Chunk 的动作
-camera_actions = ("static", "forward", "turn_right")
-
-# Transformer 每次只接收当前 Chunk 的相机条件（480 × 832）
-camera_condition.shape  # [1, 384, 3, 60, 104]
-```
-
-nano 已实现动作解析和 [Transformer 的相机调制](#dit)。中间的位姿积分与射线编码待接入，实时键盘输入留到后续实现。
-
-### 4.1 从 forward 到 W · 如何读取动作脚本？
-
-`parse_camera_action_script()` 将每个 Chunk 的简写展开成上游 [actions.py](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/actions.py) 使用的逐 Latent Frame 按键序列。
-
-```python
-from nano_vllm_omni.models.lingbot_world.camera import parse_camera_action_script
-
 camera_actions = ("static", "forward", "turn_right")
 script = parse_camera_action_script(camera_actions, frames_per_chunk=3)
-
-script             # 整个 Request
-script[1]          # Chunk 1 的三组按键 (("w",), ("w",), ("w",))
-script[1][0]       # Latent Frame 3 的全部按键 ("w",)
-script[1][0][0]    # 第一个按键 "w"
 ```
-
-索引从 0 开始。Chunk 0 占用 Latent Frame 0–2，所以 Chunk 1 的第一个位置对应全局索引 `1 × 3 + 0 = 3`。这里的 `"forward"` 表示连续三个 Latent Frame 都按住 W。
-
-
-```mermaid
-flowchart LR
-    A["Offline Replay"] --> C0["Chunk 0 · Static"]
-    A --> C1["Chunk 1 · Forward"]
-    A --> C2["Chunk 2 · Turn Right"]
-    C0 --> L0["Latent Frame 0–2<br/>9 RGB Frames"]
-    C1 --> L1["Latent Frame 3–5<br/>12 RGB Frames"]
-    C2 --> L2["Latent Frame 6–8<br/>12 RGB Frames"]
-    class C0,C1,C2 focus
-    class L0,L1,L2 history
-```
-
-| 按键 | 每个 Latent Frame 的动作 |
-|---|---|
-| `()` | 保持位姿 |
-| `w / s`、`a / d` | 前进 / 后退、左移 / 右移，每个方向移动 0.05 |
-| `j / l` | 向左 / 向右旋转，Yaw 变化 6° |
-| `i / k` | 抬头 / 低头，Pitch 变化 4°，跳过会超出 ±85° 的变化 |
-
-同一组可以包含多个按键。例如 `("w", "l")` 先右转，再沿新朝向在水平面前进。示例中 Chunk 2 只右转，累计旋转 18°。
-
-### 4.2 位姿连续性 · 为什么要多传一个 Pose？
-
-`CameraTrajectory` 保存绝对位姿 `poses [3,4,4]` 和内参 `intrinsics [3,4]`。每个 C2W 矩阵包含旋转 R 和平移 t。控制器用 FP64 累积位姿，输出的是每次动作**执行后**的 C2W。
-
-以 Chunk 1 为例，三个绝对位姿只能计算两次相邻变化。还需要 Chunk 0 的最后一个位姿，才能恢复第一个前进动作。
 
 ```mermaid
 flowchart TB
-    A["Anchor · Pose 2<br/>Z ≈ 0"] --> D3["Pose 2⁻¹ × Pose 3"]
-    B["Pose 3<br/>Z ≈ 0.05"] --> D3
-    B --> D4["Pose 3⁻¹ × Pose 4"]
-    C["Pose 4<br/>Z ≈ 0.10"] --> D4
-    C --> D5["Pose 4⁻¹ × Pose 5"]
-    D["Pose 5<br/>Z ≈ 0.15"] --> D5
-    D3 --> R["3 个相对位姿<br/>归一化前每次 ΔZ ≈ 0.05"]
-    D4 --> R
-    D5 --> R
-    D --> NEXT["Chunk 2 的 Anchor"]
-    class D3,D4,D5 focus
-    class R,NEXT history
-    style A fill:#fff1d6,color:#795313
+    S["CameraActionScript<br/>整个 Request"]
+
+    S --> C0["CameraActionFrames<br/>Chunk 0"]
+    S --> C1["CameraActionFrames<br/>Chunk 1"]
+    S --> C2["CameraActionFrames<br/>Chunk 2"]
+
+    C1 --> F3["Latent Frame 3"]
+    C1 --> F4["Latent Frame 4"]
+    C1 --> F5["Latent Frame 5"]
+
+    F3 --> A3["w"]
+    F4 --> A4["w"]
+    F5 --> A5["w"]
+
+    style S fill:#e8edfa,color:#24385d
+    style C1 fill:#e4f3ed,color:#205440
+    style F3 fill:#fff1d6,color:#795313
+    style F4 fill:#fff1d6,color:#795313
+    style F5 fill:#fff1d6,color:#795313
 ```
-
-Chunk 0 使用单位矩阵作为 Anchor。生成射线后移除 Anchor 对应的时间位置，最终仍保留三个 Latent Frame。
-
-**平移归一化**　按上游 [Pipeline 的相机准备逻辑](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/pipeline.py)，首版动作脚本按当前 Chunk 的最大平移步长归一化，全静止时跳过除法。后续实时输入使用固定单位 0.05。两种策略在斜向移动时可能产生不同的条件值，需分别测试。
-
-### 4.3 像素射线 · 384 个通道从哪里来？
-
-沿用 480 × 832 的控制器内参 `[fx, fy, cx, cy] = [500, 500, 416, 240]`。对每个像素中心 `(u, v)`，用相对位姿计算射线。
-
-```mermaid
-flowchart TB
-    P["像素中心 u, v"] --> BP["反投影<br/>((u − cx) / fx, (v − cy) / fy, 1)"]
-    I["相机内参"] --> BP
-    BP --> N["单位化 → 旋转 R → 单位化"]
-    T["相对平移 t"] --> O["Origin · 3 通道"]
-    N --> D["Direction · 3 通道"]
-    O --> CAT["按通道拼接<br/>3 × 6 × 480 × 832"]
-    D --> CAT
-    CAT --> U["Pixel Unshuffle<br/>3 × 384 × 60 × 104"]
-    U --> C["调整维度顺序并添加 Batch<br/>1 × 384 × 3 × 60 × 104"]
-    class BP,N focus
-    class C history
-    style CAT fill:#fff1d6,color:#795313
-```
-
-上游 [camera.py](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/camera.py) 的函数名为 `build_plucker_embedding`。Checkpoint 要求六个通道依次为 **Origin XYZ、Direction XYZ**，前三个通道直接使用相对平移 t。这里不能代入经典 Plücker 坐标中的力矩 `t × d`。
 
 ```python
-# rays 的维度顺序为 Latent Frame、通道、高度、宽度
-folded = F.pixel_unshuffle(rays, downscale_factor=8)
-condition = folded.permute(1, 0, 2, 3).unsqueeze(0).contiguous()
+script[1]        # Chunk 1 的三组按键 (("w",), ("w",), ("w",))
+script[1][0]     # Latent Frame 3 的全部按键 ("w",)
+script[1][0][0]  # 第一个按键 "w"
 ```
 
-每个 8 × 8 区域的 6 个分量重排为 384 个通道。Transformer 再将相邻 2 × 2 个位置拼成 1536 维向量，投影到 5120 维，与视频的 4680 个 Token 逐一对齐。
-
-#### 从脚本到 Transformer 的完整路径
+### 4.2 两种输入如何解析？
 
 ```mermaid
 flowchart TB
-    A["script[1] · 三组 W"] --> B["每个 Latent Frame 一组按键"]
-    subgraph CP["Camera Processor · 待实现"]
-        B --> P["积分得到 3 个绝对位姿"]
-        P --> D["计算相邻位姿的变化"]
-        D --> R["生成像素射线"]
-        K["相机内参"] --> R
-        R --> F["Pixel Unshuffle × 8"]
-    end
-    F --> S["Model State · camera_condition<br/>1 × 384 × 3 × 60 × 104"]
-    S --> E["Transformer.embed_camera · 已实现<br/>1 × 4680 × 5120"]
-    E --> M["各层 Camera Modulation"]
-    class A,E,M history
-    class P,D,R,F focus
-    style S fill:#fff1d6,color:#795313
+    INPUT["用户输入"] --> PARSE["parse_camera_action_script()"]
+    PARSE --> CHECK{"当前 Chunk<br/>是否为字符串？"}
+
+    CHECK -->|是| EXPAND["_expand_chunk_action()"]
+    CHECK -->|否| NORMALIZE["_normalize_actions()"]
+
+    EXPAND --> FRAMES["CameraActionFrames"]
+    NORMALIZE --> FRAMES
+    FRAMES --> SCRIPT["CameraActionScript"]
+
+    style PARSE fill:#e8edfa,color:#24385d
+    style EXPAND fill:#fff1d6,color:#795313
+    style NORMALIZE fill:#fff1d6,color:#795313
+    style SCRIPT fill:#e4f3ed,color:#205440
 ```
 
-### 4.4 状态归属 · 哪些值跨 Chunk 保存？
+- **Chunk 简写**　`_expand_chunk_action()` 将 `"forward"` 展开为三组 `("w",)`。
+- **逐 Latent Frame 输入**　解析器先校验组数，再由 `_normalize_actions()` 逐组统一大小写、去重并排序。例如 `("L", "w", "W")` 得到 `("w", "l")`，表示前进并右转。
 
-```mermaid
-flowchart TB
-    R["ARDiffusionSession"] --> S["LingBotWorldModelState"]
-    S --> A["camera_actions<br/>请求脚本"]
-    S --> P["camera_pose · camera_pitch<br/>上一 Chunk 的终点"]
-    A -->|取当前三组动作| CP["共享 LingBotWorldCameraProcessor"]
-    P --> CP
-    CP --> NEXT["末尾 Pose 和累计 Pitch<br/>保存到当前请求"]
-    CP --> C["camera_condition<br/>只在当前 Chunk 复用"]
-    C --> F["Probe 1–4"]
-    C --> G["Clean Forward"]
-    class S,CP focus
-    class F,G history
-    style C fill:#fff1d6,color:#795313
-```
+<span id="camera-plan"></span>
 
-现有 Model State 已有 `camera_actions`、`camera_pose` 和 `camera_condition`。计划新增 `camera_pitch`，初值为 0，单位为弧度。Processor 只持有配置和分辨率，两个 Session 各自保存运动进度。
 
-```python
-# 计划接口，首次准备和后续 Chunk 共用
-condition, pose, pitch = processor.prepare_chunk(
-    actions=script[state.chunk_idx + 1],
-    previous_pose=state.camera_pose,
-    previous_pitch=state.camera_pitch,
-    device=latents.device,
-    dtype=latents.dtype,
-)
-state.start_chunk(latents, condition)
-state.camera_pose, state.camera_pitch = pose, pitch
-```
-
-`chunk_idx` 初值为 -1，`start_chunk()` 内部递增。只在 Chunk 边界推进动作。四次 Probe 和一次 Clean Forward 复用相同的输入条件，Transformer 内部仍会重新计算 Camera Embedding。
-
-### 4.5 实现顺序与验收 {#camera-plan}
-
-| 步骤 | 实现内容 | 验收用例 |
-|---|---|---|
-| 1 | 动作解析与校验（已实现） | 展开简写，支持组合键，拒绝未知按键和长度错误的 Chunk |
-| 2 | 位姿积分与 `CameraTrajectory` | 静止保持单位矩阵，连续前进三次约 0.15，验证旋转与 Pitch 限制 |
-| 3 | Anchor 与相对位姿 | 跨 Chunk 第一次移动不丢失，静止时无 NaN，组合动作验证归一化 |
-| 4 | 内参与射线编码 | 与上游同输入逐通道对照，验证原点、方向顺序和单位向量长度 |
-| 5 | 空间重排 | 用 `pixel_shuffle` 逆变换还原原始射线，检查非方形网格 |
-| 6 | 接入 Model State | A → B → A 交替执行，检查位姿隔离及每个 Chunk 只积分一次 |
-| 7 | 联合 Mini Transformer | 固定输入与随机种子，只改变 Chunk 2 的动作，前两个 Chunk 的预测保持一致，Chunk 2 的预测发生变化 |
-
-**首版边界**　先用预设动作完成上述验证。后续在 Chunk 边界接入实时动作，复用相同的几何计算。外部轨迹插值、WebSocket 和 Camera Modulation 缓存单独规划。
 
 ## 05 · DMD：四次 Probe，一次 Commit {#dmd}
 
