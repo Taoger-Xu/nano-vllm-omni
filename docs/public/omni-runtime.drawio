@@ -1,151 +1,66 @@
 <mxfile>
-  <diagram name="推理架构">
-    <mxGraphModel pageWidth="840" pageHeight="754">
+  <diagram name="接口与执行">
+    <mxGraphModel pageWidth="900" pageHeight="626">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="2" parent="1" vertex="1" value="访问方式" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="16" width="132" height="64" />
+        <mxCell id="left" parent="1" vertex="1" value="用户接口 · 如何提交请求" style="rounded=1;arcSize=20;fillColor=#e8edf5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="16" width="360" height="46" />
         </mxCell>
-        <mxCell id="3" parent="1" vertex="1" value="Python 离线调用" style="rounded=1;arcSize=18;fillColor=#e9e4fa;strokeColor=#e9e4fa;fontColor=#503b7d;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="16" width="324" height="64" />
+        <mxCell id="right" parent="1" vertex="1" value="开发者接口 · 如何执行请求" style="rounded=1;arcSize=20;fillColor=#e8edf5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="440" y="16" width="440" height="46" />
         </mxCell>
-        <mxCell id="4" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="3" target="8">
+        <mxCell id="sync" parent="1" vertex="1" value="同步调用 · Omni&#10;提交一批输入，取回结果" style="rounded=1;arcSize=20;fillColor=#e1edff;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="90" width="360" height="76" />
+        </mxCell>
+        <mxCell id="api" parent="1" vertex="1" value="OpenAI API / 自定义服务&#10;接收请求，发送响应" style="rounded=1;arcSize=20;fillColor=#ede7fa;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="208" width="360" height="76" />
+        </mxCell>
+        <mxCell id="async" parent="1" vertex="1" value="异步调用 · AsyncOmni&#10;按请求 ID 返回输出流" style="rounded=1;arcSize=20;fillColor=#e1edff;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="326" width="360" height="76" />
+        </mxCell>
+        <mxCell id="loop" parent="1" vertex="1" value="后台循环&#10;接收新请求，推进计算" style="rounded=1;arcSize=20;fillColor=#e1edff;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="440" width="360" height="76" />
+        </mxCell>
+        <mxCell id="orch" parent="1" vertex="1" value="Orchestrator&#10;调度阶段，路由结果" style="rounded=1;arcSize=20;fillColor=#ceeee5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="440" y="90" width="440" height="76" />
+        </mxCell>
+        <mxCell id="stage" parent="1" vertex="1" value="OmniStage&#10;声明输入依赖与输出类型" style="rounded=1;arcSize=20;fillColor=#ceeee5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="440" y="208" width="440" height="76" />
+        </mxCell>
+        <mxCell id="worker" parent="1" vertex="1" value="StageWorker&#10;管理执行环境与模型实例" style="rounded=1;arcSize=20;fillColor=#ceeee5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="440" y="326" width="440" height="76" />
+        </mxCell>
+        <mxCell id="exec" parent="1" vertex="1" value="AR  /  Diffusion  /  Generation&#10;生成 Token  /  更新 latent  /  解码数据块" style="rounded=1;arcSize=20;fillColor=#ffebcf;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="440" y="440" width="440" height="76" />
+        </mxCell>
+        <mxCell id="data" parent="1" vertex="1" value="阶段间交付     StageOutput → Processor → StagePayload → Connector" style="rounded=1;arcSize=20;fillColor=#e8edf5;strokeColor=none;fontColor=#203853;fontSize=18;fontStyle=1;">
+          <mxGeometry as="geometry" x="20" y="554" width="860" height="46" />
+        </mxCell>
+        <mxCell id="syncorch" parent="1" edge="1" source="sync" target="orch" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="apiasync" parent="1" edge="1" source="api" target="async" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="asyncloop" parent="1" edge="1" source="async" target="loop" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="orchstage" parent="1" edge="1" source="orch" target="stage" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="stageworker" parent="1" edge="1" source="stage" target="worker" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="workerexec" parent="1" edge="1" source="worker" target="exec" style="endArrow=block;strokeColor=#536884;strokeWidth=2;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="route" parent="1" edge="1" source="loop" target="orch" style="exitX=1;exitY=0.5;entryX=0;entryY=0.8;endArrow=block;strokeColor=#536884;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="322" y="85" />
-            <mxPoint as="targetPoint" x="322" y="109" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="5" parent="1" vertex="1" value="OpenAI API / 自定义服务" style="rounded=1;arcSize=18;fillColor=#e9e4fa;strokeColor=#e9e4fa;fontColor=#503b7d;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="496" y="16" width="324" height="64" />
-        </mxCell>
-        <mxCell id="6" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="5" target="10">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="658" y="85" />
-            <mxPoint as="targetPoint" x="658" y="109" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="7" parent="1" vertex="1" value="用户入口" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="114" width="132" height="64" />
-        </mxCell>
-        <mxCell id="8" parent="1" vertex="1" value="Omni · 同步" style="rounded=1;arcSize=18;fillColor=#dfeafd;strokeColor=#dfeafd;fontColor=#213e75;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="114" width="324" height="64" />
-        </mxCell>
-        <mxCell id="9" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="8" target="13">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="322" y="183" />
-            <mxPoint as="targetPoint" x="322" y="207" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="10" parent="1" vertex="1" value="AsyncOmni · 异步" style="rounded=1;arcSize=18;fillColor=#dfeafd;strokeColor=#dfeafd;fontColor=#213e75;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="496" y="114" width="324" height="64" />
-        </mxCell>
-        <mxCell id="11" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="10" target="15">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="658" y="183" />
-            <mxPoint as="targetPoint" x="658" y="207" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="12" parent="1" vertex="1" value="请求驱动" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="212" width="132" height="64" />
-        </mxCell>
-        <mxCell id="13" parent="1" vertex="1" value="调用方推进" style="rounded=1;arcSize=18;fillColor=#dfeafd;strokeColor=#dfeafd;fontColor=#213e75;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="212" width="324" height="64" />
-        </mxCell>
-        <mxCell id="14" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.24545;entryY=0;" source="13" target="18">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="322" y="281" />
-            <mxPoint as="targetPoint" x="322" y="305" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="15" parent="1" vertex="1" value="后台循环 · 按请求分发" style="rounded=1;arcSize=18;fillColor=#dfeafd;strokeColor=#dfeafd;fontColor=#213e75;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="496" y="212" width="324" height="64" />
-        </mxCell>
-        <mxCell id="16" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.75455;entryY=0;" source="15" target="18">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="658" y="281" />
-            <mxPoint as="targetPoint" x="658" y="305" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="17" parent="1" vertex="1" value="阶段编排" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="310" width="132" height="64" />
-        </mxCell>
-        <mxCell id="18" parent="1" vertex="1" value="Orchestrator · 按拓扑调度与路由" style="rounded=1;arcSize=18;fillColor=#cceee4;strokeColor=#cceee4;fontColor=#105645;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="310" width="660" height="64" />
-        </mxCell>
-        <mxCell id="19" parent="1" vertex="1" value="执行管理" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="478" width="132" height="64" />
-        </mxCell>
-        <mxCell id="20" parent="1" vertex="1" value="OmniStage · 逻辑阶段   /   StageWorker · 执行环境" style="rounded=1;arcSize=18;fillColor=#fcebcf;strokeColor=#fcebcf;fontColor=#784711;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="478" width="660" height="64" />
-        </mxCell>
-        <mxCell id="21" parent="1" vertex="1" value="阶段执行" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="576" width="132" height="64" />
-        </mxCell>
-        <mxCell id="22" parent="1" vertex="1" value="ARStage" style="rounded=1;arcSize=18;fillColor=#fcebcf;strokeColor=#fcebcf;fontColor=#784711;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="576" width="212" height="64" />
-        </mxCell>
-        <mxCell id="23" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="22" target="29">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="266" y="645" />
-            <mxPoint as="targetPoint" x="266" y="669" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="24" parent="1" vertex="1" value="DiffusionStage" style="rounded=1;arcSize=18;fillColor=#fcebcf;strokeColor=#fcebcf;fontColor=#784711;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="384" y="576" width="212" height="64" />
-        </mxCell>
-        <mxCell id="25" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="24" target="30">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="490" y="645" />
-            <mxPoint as="targetPoint" x="490" y="669" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="26" parent="1" vertex="1" value="GenStage" style="rounded=1;arcSize=18;fillColor=#fcebcf;strokeColor=#fcebcf;fontColor=#784711;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="608" y="576" width="212" height="64" />
-        </mxCell>
-        <mxCell id="27" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="26" target="31">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="714" y="645" />
-            <mxPoint as="targetPoint" x="714" y="669" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="28" parent="1" vertex="1" value="模型计算" style="rounded=1;arcSize=18;fillColor=#eef2f8;strokeColor=#eef2f8;fontColor=#455774;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="14" y="674" width="132" height="64" />
-        </mxCell>
-        <mxCell id="29" parent="1" vertex="1" value="AR ModelRunner" style="rounded=1;arcSize=18;fillColor=#e4eaf1;strokeColor=#e4eaf1;fontColor=#29415d;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="674" width="212" height="64" />
-        </mxCell>
-        <mxCell id="30" parent="1" vertex="1" value="DiT / 去噪更新" style="rounded=1;arcSize=18;fillColor=#e4eaf1;strokeColor=#e4eaf1;fontColor=#29415d;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="384" y="674" width="212" height="64" />
-        </mxCell>
-        <mxCell id="31" parent="1" vertex="1" value="音频解码器" style="rounded=1;arcSize=18;fillColor=#e4eaf1;strokeColor=#e4eaf1;fontColor=#29415d;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="608" y="674" width="212" height="64" />
-        </mxCell>
-        <mxCell id="32" parent="1" vertex="1" value="阶段间传递 · Processor → StagePayload → Connector" style="rounded=1;arcSize=18;fillColor=#e2f5ed;strokeColor=#e2f5ed;fontColor=#105645;fontSize=19;fontStyle=1;">
-          <mxGeometry as="geometry" x="160" y="380" width="660" height="64" />
-        </mxCell>
-        <mxCell id="33" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="32" target="20">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="490" y="449" />
-            <mxPoint as="targetPoint" x="490" y="473" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="34" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.16061;exitY=1;entryX=0.50000;entryY=0;" source="20" target="22">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="266" y="547" />
-            <mxPoint as="targetPoint" x="266" y="571" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="35" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.50000;exitY=1;entryX=0.50000;entryY=0;" source="20" target="24">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="490" y="547" />
-            <mxPoint as="targetPoint" x="490" y="571" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="36" parent="1" edge="1" style="endArrow=block;strokeColor=#637791;strokeWidth=2;exitX=0.83939;exitY=1;entryX=0.50000;entryY=0;" source="20" target="26">
-          <mxGeometry as="geometry" relative="1">
-            <mxPoint as="sourcePoint" x="714" y="547" />
-            <mxPoint as="targetPoint" x="714" y="571" />
+            <Array as="points">
+              <mxPoint x="410" y="478" />
+              <mxPoint x="410" y="151" />
+            </Array>
           </mxGeometry>
         </mxCell>
       </root>

@@ -5,32 +5,33 @@ description: 从同步调用和异步服务进入推理引擎，沿着 Qwen 语�
 
 # vLLM-Omni 如何用同一套抽象支持六类模型？
 
-你向语音助手提问，屏幕上已经出现完整回答，扬声器还在播放第一句话。这时能释放请求吗？换成视频生成，连续三次调用 `step()` 都没有返回画面，是否说明引擎停了？
+Qwen2.5-Omni 生成一句语音，要经过 Thinker、Talker 和 Token2Wav 三个阶段。LingBot-World 生成多段视频，一个扩散阶段就能连续输出。为什么两者可以共用同一个编排器？
 
-两个问题都要先分清 **一次计算、一次输出和一个请求** 的边界。框架统一管理请求的提交、推进、交付与取消。模型决定每步计算什么、需要保存哪些状态，以及什么时候能交付一段有用的结果。
+**编排器只管请求交给谁、结果发往哪里、什么时候结束。每一步怎么算、下一步要保留什么，由具体阶段决定。**
 
-## 1. 六类模型给推理框架出了什么题？ {#overview}
+**第一部分 · 认识推理系统**
 
-六类是 nano 为学习推理系统选取的分类。同一类模型可以有不同拆法。先观察用户拿到的结果，再沿着结果往回找计算边界。
+## 1. 六类模型带来了什么挑战？ {#overview}
 
-| 模型类别 | 代表模型 | 需要框架回答的问题 |
+如果把推理接口写成 `next_token()`，图像去噪就很难接入。若改成一次返回完整结果的 `generate()`，语音用户又要等整句合成完才能听到第一个字。六类模型的差异集中在三个地方。
+
+| 差异 | 两个例子 | 框架需要提供什么 |
 |---|---|---|
-| 全模态语音 | Qwen2.5-Omni | 文字能否一边返回用户，一边驱动语音生成？ |
-| 图像扩散 | FLUX.2-klein-4B | 去噪途中没有可展示的图，怎样保留进度？ |
-| 视频扩散 | LingBot-Video | 带时间轴的 latent 由谁更新，何时解码？ |
-| 统一理解与生成 | BAGEL | 理解阶段产生的上下文如何交给生成阶段？ |
-| 自回归扩散与世界模型 | LingBot-World | 当前片段交付后，下一段如何延续历史？ |
-| 视觉语言动作（VLA） | π0.5 | 同一次观测能否供多次动作去噪复用？ |
+| 计算单位 | 语言模型追加 Token，图像扩散更新整张图的潜变量 | 让每个阶段自行定义一步计算 |
+| 状态寿命 | 视频片段之间保留历史，动作生成在多次去噪中复用同一次观测 | 按请求保存状态，在完成或取消时释放 |
+| 交付边界 | 语音模型同时输出文字和声音，理解与生成模型还要在内部传递上下文 | 分别声明哪些结果给用户，哪些交给下游 |
 
-先记住一个拆分原则。**当两个组件需要独立调度、交接数据或分别交付结果时，才值得考虑把它们拆成不同的 Stage。** 同一段视频可以在一个阶段内多次输出，语音模型的一个阶段也可以同时向用户和下游输出。
+这也是 nano 采用 `Stage.step() → 一组输出` 的原因。一次调用可以暂时没有结果，也可以同时返回多个请求的结果。
 
-## 2. 一张图看懂推理系统 {#architecture}
+## 2. 一张图看懂 vLLM-Omni {#architecture}
 
-![推理框架目标架构。左侧离线调用经 Omni，右侧服务经 AsyncOmni 和后台循环，两条路径汇入编排器，再由执行单元推进三种 Stage。](/omni-runtime.svg)
+![左侧是用户接口。同步调用从 Omni 直接进入编排器，异步服务由后台循环驱动。右侧是开发者接口，从编排器向下依次为逻辑阶段、执行环境和模型计算。](/omni-runtime.svg)
 
 [放大查看架构图](/omni-runtime.svg) · <a href="./omni-runtime.drawio" download>下载可编辑的 Draw.io 源图</a>
 
-沿左列读，离线脚本提交一批输入，主动取回结果。沿右列读，服务持续接收请求，后台循环推进计算并分发结果。两条路径从编排层开始共享调度逻辑。图中箭头表示请求向下传递，结果沿调用链返回。
+**横向看职责。** 左边解决用户怎么提交请求、怎么取结果。右边解决请求交给哪个阶段、由谁执行。底部是阶段之间交接数据的路径。
+
+**纵向看调用方式。** 左上角的离线脚本调用 Omni。左下角的在线服务通过 AsyncOmni 接入，后台循环可以在用户等待时接收新请求。两条路径共用右侧的编排和执行逻辑。
 
 ::: tip 如何对应源码
 这是 nano 的目标分层图。图中的 OmniStage 和 StageWorker 沿用接口设计图的角色名。本文对照的[上游编排器](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/engine/orchestrator.py)使用 Stage Pool 管理执行。nano 的可运行入口是模型专属的 `Qwen25OmniEngine`，编排器直接调用 `BaseStage`。统一入口、服务和独立 Worker 在下文作为设计讲解。
@@ -45,23 +46,34 @@ description: 从同步调用和异步服务进入推理引擎，沿着 Qwen 语�
 | 执行系统开发者 | 模型由哪个线程、进程或设备执行？ | [StageWorker](#worker) |
 | 推理算法开发者 | 每步如何调度序列、管理 KV 或更新噪声？ | [LLMEngine、DiffusionEngine 对应的执行职责](#step) |
 
-## 3. 七个概念分别在描述什么？ {#concepts}
+## 3. 理解推理系统的七个基本概念 {#concepts}
 
-设请求 A 生成语音。第一段声音还没出来，请求 B 到达。下面七个词分别描述这段时间里可以发生的事。
-
-| 概念 | 英文 | 用 A 和 B 判断 |
+| 概念 | 英文 | 解决的问题 |
 |---|---|---|
-| 同步 | Synchronous | 调用方是否要等本次调用返回才能继续？ |
-| 异步 | Asynchronous | A 等待结果时，事件循环能否继续接收 B？ |
-| 流式 | Streaming | A 完成前，用户能否先听到第一段？ |
-| 批处理 | Batching | A 和 B 能否合在一次模型计算中？ |
-| 连续批处理 | Continuous Batching | A 生成到一半，B 能否进入后续批次？ |
-| 流水线 | Pipelining | Talker 能否先消费前半句，Thinker 随后继续生成？ |
-| 并行 | Parallelism | 两段计算有没有在硬件上同时发生？ |
+| 同步 | Synchronous | 调用方等本次调用返回后再执行下一句 |
+| 异步 | Asynchronous | 一个请求等待时，事件循环可以处理其他任务 |
+| 流式 | Streaming | 在整个请求结束前交付部分结果 |
+| 批处理 | Batching | 将多个请求合并到一次模型计算中 |
+| 连续批处理 | Continuous Batching | 在生成过程中重新选择参与下一轮计算的请求 |
+| 流水线 | Pipelining | 上游还在生成时，下游就能消费已完成的数据块 |
+| 并行 | Parallelism | 让多段计算在硬件上同时执行 |
 
-### 同步和异步看谁在等待，流式看何时交付
+### 3.1 同步与异步，用户 B 何时能提交请求？
 
-同步迭代器每次只等待下一项。异步迭代器在等待下一项时，允许事件循环运行其他就绪任务。两种接口都能在拿到全部结果后一次返回，也都能逐段返回。
+假设用户 A 的请求耗时三秒，用户 B 在第一秒到达。只有一个服务线程时，两种写法会产生不同的等待。
+
+```text
+时间                  0 秒       1 秒       2 秒       3 秒
+同步阻塞同一线程       提交 A ──────── 等待 A ────────── 返回 A → 处理 B
+异步等待结果           提交 A ──┐                          ↑
+事件循环                       └ 接收 B → 处理其他任务 → 唤醒 A
+```
+
+当 A 执行 `await queue.get()` 且队列为空时，当前协程让出执行权。事件循环这时可以处理 B。若在同一线程中直接调用耗时的同步模型函数，即使外面包了 `async def`，B 仍要等它返回。**异步改变了谁可以继续工作，GPU 能否同时计算 A 和 B 取决于执行层。**
+
+### 3.2 同步也能流式返回吗？
+
+能。同步迭代器每次等待下一块，异步迭代器允许其他协程在这段时间运行。下面四种 Python 写法展示了两个独立选择。
 
 | 调用方式 | 一次取完整结果 | 分次取结果 |
 |---|---|---|
@@ -70,18 +82,22 @@ description: 从同步调用和异步服务进入推理引擎，沿着 Qwen 语�
 
 表中是 Python 调用形式。迭代器的每一项可能是一条完整请求，也可能是一个音频块。判断用户能否提前听到声音，要看每一项装的是什么。
 
-### 批处理与连续批处理看谁能加入下一轮
+### 3.3 提交一批请求和连续批处理有什么区别？
 
-假设一批最多容纳两条序列。A 需要四轮，B 需要两轮，C 在第二轮到达，也需要两轮。下表忽略预填充开销和显存限制。
+离线调用 `generate_batch([A, B])`，调用方可以同步等待，模型仍能把 A、B 合并计算。连续批处理进一步允许调度器在 A 还没结束时接纳 C。
 
-| 策略 | 第 1 轮 | 第 2 轮 | 第 3 轮 | 第 4 轮 | 第 5 轮 | 第 6 轮 |
-|---|---|---|---|---|---|---|
-| 固定批次 | A B | A B | A | A | C | C |
-| 连续批处理 | A B | A B | A C | A C | — | — |
+假设 A 和 B 已完成预填充，B 在第 2 轮结束，C 在第 3 轮开始前到达。P 表示处理输入上下文的 Prefill，D 表示生成后续 Token 的 Decode。
 
-差异出现在第 3 轮。B 结束后，调度器可以重新选择就绪序列。真实的 AR 调度还要检查 Token 预算与 KV 块。服务已经接收 C，只代表 C 进入了系统，能否加入本轮前向计算由阶段内部决定。
+| 策略 | 第 1 轮 | 第 2 轮 | 第 3 轮 | 第 4 轮 |
+|---|---|---|---|---|
+| 固定批次 | A、B · D | A、B · D | A · D | A · D |
+| nano 连续批处理 | A、B · D | A、B · D | C · P | A、C · D |
 
-### 流水线与并行看计算能否重叠
+nano 的 `ARScheduler.schedule()` 优先处理能放进 Token 预算且有空闲 KV 块的新序列。若 C 在预填充后仍需生成，第 4 轮就能与 A 一起解码。代价是 A 的下一次解码可能推迟一轮。
+
+### 3.4 流水线一定意味着并行吗？
+
+不一定。假设 Thinker 生成甲、乙两块文本条件，Talker 收到甲就能开始工作。
 
 ```text
 时间向右       1       2       3       4
@@ -93,9 +109,11 @@ description: 从同步调用和异步服务进入推理引擎，沿着 Qwen 语�
 
 甲、乙是相邻数据块。上图两种安排都让下游提前消费甲。第二种安排还给“上游乙”和“下游甲”提供了同时计算的机会。是否真的重叠需要看设备时间线，单看 Worker 数量或累计耗时无法判断。
 
-## 4. 谁在驱动推理？ {#entrypoints}
+**第二部分 · 拆解推理框架**
 
-### Omni 与离线批量推理
+## 4. 用户接口层：Omni、AsyncOmni 和 API Server 如何协作？ {#entrypoints}
+
+### 4.1 Omni 怎样完成一次批量推理？
 
 上游 [Omni.generate](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/entrypoints/omni.py) 支持收集列表或通过生成器取结果。沿 nano 的 `Qwen25OmniEngine.generate_batch()` 往下读，可以把核心循环简化成下面几行。假设输入已转换为 StagePayload。
 
@@ -109,35 +127,41 @@ for output in orchestrator.run_until_complete():
 
 每次取下一项都会驱动编排器，可能经过多轮计算才拿到输出。Qwen 的便捷入口还会按请求聚合文本与音频，所以调用它的用户拿到的是整批结果。
 
-### AsyncOmni 与后台循环 {#async}
+### 4.2 AsyncOmni 怎样把结果还给对应用户？ {#async}
 
-在线服务中，A 的客户端可能很慢，B 却在等待第一段音频。让每个客户端各自调用同一个编排器的 `step()` 会带来一个问题：一次调用可能取到另一个用户的结果。上游 [AsyncOmni](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/entrypoints/async_omni.py) 提供异步生成与取消接口。下面用简化的后台循环说明如何按请求分发。
+一次 `step()` 可能同时返回 A 的文字和 B 的音频。后台循环统一推进引擎，根据 `req_id` 把输出送进各自的队列。上游 [AsyncOmni](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/entrypoints/async_omni.py) 提供异步生成与取消接口，下面是简化的数据流。
 
 ```mermaid
 flowchart TB
-    A["客户端 A"] --> Q["提交与取消队列"]
-    B["客户端 B"] --> Q
-    Q --> L["后台循环 · 接收命令"]
-    L --> O["推进一轮编排"]
-    O --> D["按 req_id 分发零到多个输出"]
-    D --> QA["A 的输出队列"]
-    D --> QB["B 的输出队列"]
-    D -.->|"仍有工作"| L
+    A["请求 A"] --> Q["提交 / 取消"]
+    B["请求 B"] --> Q
+    Q --> L["后台循环"]
+    L --> O["Orchestrator.step()"]
+    O --> D["按 req_id 分发"]
+    D --> QA["队列 A · 文字"]
+    D --> QB["队列 B · 音频"]
+    QA --> UA["用户 A"]
+    QB --> UB["用户 B"]
+    D -.->|"还有请求"| L
 ```
 
-A 执行 `await queue.get()` 时，如果队列为空，当前协程挂起，事件循环可以接收 B。若后台任务直接在事件循环线程里执行耗时的同步计算，B 依旧要等待。因此需要给阻塞计算安排独立执行环境，并让同一个执行者按顺序修改引擎状态。
+如果 A 读取很慢，分发器一直等待 A 的满队列，B 也会受影响。服务需要给每个队列设置容量和超时策略。A 断开时，只取消 A，清理其状态并唤醒等待者，B 继续生成。
 
-空闲时，循环等待新命令。运行时，队列要有容量限制和慢客户端处理策略。若分发器一直等待 A 的满队列，B 也会被拖住。异常与取消同样要通知等待者，否则它们可能一直等不到下一项。
+### 4.3 为什么还需要 API Server？ {#server}
 
-### OpenAI API Server 与网络交付 {#server}
+`AsyncOmni` 接收 Python 请求，网络客户端发送 HTTP 消息。API Server 在两者之间转换格式，校验参数，并在客户端断开时触发取消。支持流式返回的接口可以用 SSE 逐条发送事件。
 
-HTTP 层负责解析请求、校验参数、选择响应格式。对于支持流式响应的接口，它可以把输出编码成 SSE 事件。客户端断开后，服务通过请求 ID 发出取消命令，执行层清理对应状态。自定义服务也可以直接消费异步输出流。
+| 开关 | 哪两个对象之间发生变化？ | 打开后用户一定能提前听到语音吗？ |
+|---|---|---|
+| AsyncOmni | 应用与推理引擎 | 不一定。应用仍可等待整句结果 |
+| async_chunk | 上游与下游 Stage | 不一定。服务端仍可缓存全部音频 |
+| HTTP 流式响应 | 服务端与客户端 | 还需要模型及时交付可播放的音频块 |
 
-沿这条路径可以区分三个开关。**AsyncOmni** 决定如何接收和分发多个请求，**async_chunk** 决定上游何时向下游移交部分数据，**HTTP 流式响应** 决定客户端何时收到结果。即使前两个都开启，服务端仍然可以收齐结果后一次发送。
+## 5. 编排与数据传输层：多阶段模型如何传递数据？ {#abstractions}
 
-## 5. 编排器怎样把输出变成下一个阶段的输入？ {#abstractions}
+### 5.1 谁决定下一步执行哪个阶段？
 
-在 [vLLM-Omni 的配置](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/config/stage_config.py)中，模型拓扑和设备部署可以分开描述。nano 将执行路径缩到单进程，模型适配层显式创建 Stage 实例和边上的 Processor。
+`PipelineConfig` 声明依赖，`Orchestrator` 按依赖路由数据。以 Qwen 为例，逻辑顺序是 Thinker → Talker → Token2Wav，nano 每轮按阶段编号从大到小检查，先让下游消费已有输入。
 
 ```mermaid
 flowchart TB
@@ -160,21 +184,39 @@ flowchart TB
     class K,U history
 ```
 
-**配置描述连接，实例执行计算。** 仅写 `execution_type=DIFFUSION` 不会自动加载 Transformer。nano 在装配时把具体实例传给 `Orchestrator`，并检查实例 ID 与配置一致。
+如果 Thinker 在本轮末尾交出首块条件，Talker 下一轮才会看到它。这样一来，每轮都有机会处理已就绪的音频块，无需等 Thinker 写完整段文字。
 
-| 问题 | vLLM-Omni | nano 对应实现 |
-|---|---|---|
-| 谁依赖谁？ | `PipelineConfig`、`StagePipelineConfig` | `config.py` 中的 `StageConfig.input_sources` |
-| 谁推进计算？ | [异步 Orchestrator 与 Stage Pool](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/engine/orchestrator.py#L2716-L2751) | `orchestrator.py` 逐个调用 `BaseStage.step()` |
-| 数据如何适配？ | 模型拓扑指定的输入处理函数 | `processor.py`，按 `(src_id, dst_id)` 选择 Processor |
-| 数据如何送达？ | 按部署方式配置传输路径 | `connector.py` 的 `InProcessQueueConnector` |
-| 用户收到什么？ | 上游跟踪多个输出 Stage 的完成状态 | `payload.py` 的 `OmniOutput`，按模态逐次返回 |
+### 5.2 Processor 和 Connector 各做什么？
 
-nano 按 Stage ID 从大到小轮询。在 Qwen 中，先看 Token2Wav 有没有音频可解码，再看 Talker，最后推进 Thinker。若 Thinker 在本轮末尾送出数据，Talker 要到下一轮才会取到。下游首次收到某个请求时调用 `add_request()`，后续数据由 `update_request()` 补充到同一请求。
+以 Thinker → Talker 为例。`StageInputProcessor` 将隐藏状态转换成 Talker 需要的输入，`StagePayload` 携带请求 ID、块序号和张量，`Connector` 将它送到对应的队列。Talker 首次收到请求时创建序列，后续数据追加到同一序列。
 
-`trace_summary()` 能帮助区分两种等待。若下游步数为零，先检查上游是否已交付以及 Processor 是否还在攒块。若下游步数持续增加但输出数为零，先看它需要几步才产生一次结果。
+```mermaid
+flowchart TB
+    A["Thinker 的 StageOutput"] --> P["Qwen25Thinker2TalkerProcessor"]
+    P -->|"首次"| F["inputs_embeds<br/>投影后的特征 + Codec BOS"]
+    P -->|"后续"| T["增量文本条件"]
+    F --> Q["Connector · 队列 0 → 1"]
+    T --> Q
+    Q --> C{"Talker 是否已持有请求 A？"}
+    C -->|"否"| N["add_request"]
+    C -->|"是"| U["update_request"]
+    N --> R["同一 Talker 序列"]
+    U --> R
+    class P,C focus
+    class R history
+```
 
-## 6. 为什么要区分逻辑阶段与执行环境？ {#worker}
+### 5.3 打开 async_chunk 后，第一段声音为什么能更早生成？
+
+```text
+关闭   Thinker 完成整句 → Talker 收到完整条件 → 合成音频
+开启   Thinker 完成预填充 → Talker 启动预填充 → 等待或消费增量条件
+                          后续文本持续送入 ↗
+```
+
+Talker 生成一个 Codec Token 后，分块器可以先攒够一块再交给 Token2Wav。要定位首段延迟，可先看 `trace_summary()`。若 Talker 已经多次输出，Token2Wav 的步数仍为零，就检查分块阈值与队列交付。
+
+## 6. Stage 与 Worker：为什么要分离逻辑阶段和物理执行？ {#worker}
 
 假设把 Talker 从主线程移到独立进程。它仍然接收 Thinker 的文本条件，仍然生成 Codec Token。变化的是模型在哪里加载、张量如何送达、异常怎样返回。把这些问题分开，就得到图中的两个角色。
 
@@ -183,18 +225,32 @@ nano 按 Stage ID 从大到小轮询。在 Qwen 中，先看 Token2Wav 有没有
 | OmniStage | 阶段身份、输入依赖、输出路由 | 保持阶段 ID 与输入输出契约稳定 |
 | StageWorker | 模型实例、执行环境、命令和结果 | 初始化设备，传递输入，返回结果或错误，释放资源 |
 
-在 nano 中，`StageConfig` 描述逻辑关系，`Orchestrator` 持有实际 Stage 并直接调用。可以沿着下面两条路径理解执行边界。
+### 6.1 同一个 Talker 可以怎样部署？
 
 ```text
-进程内直接执行    编排器 → ARStage.step() → ModelRunner
-独立执行环境      编排器 → 阶段代理 → Worker → ARStage.step() → ModelRunner
+直接调用    Orchestrator → ARStage → ModelRunner
+独立执行    Orchestrator → 阶段代理 → Worker → ARStage → ModelRunner
 ```
 
-直接调用便于单卡调试。独立线程可以让事件循环及时响应请求，但仍需约束共享状态访问。独立进程可以隔离模型生命周期，同时引入进程通信、显存归属和故障恢复问题。若 A 已取消，Worker 稍后返回 A 的旧结果，分发器还要识别并丢弃它。只有明确这些语义，迁移执行环境才不会改变用户看到的结果。
+| 执行方式 | 解决的问题 | 需要额外处理什么 |
+|---|---|---|
+| 进程内直接调用 | 单卡调试时沿调用栈追踪一次计算 | 耗时调用会占用当前线程 |
+| 独立线程 | 把阻塞计算移出事件循环 | 共享状态由谁修改，异常如何送回 |
+| 独立进程 | 分开管理模型实例和设备生命周期 | 张量传输、显存归属与进程退出 |
 
-## 7. 三种执行范式怎样共享同一个 step()？ {#step}
+### 6.2 nano 为什么能直接调用 Stage？
 
-接口图里的 LLMEngine 负责选择序列、组织前向计算和维护 KV，DiffusionEngine 负责衔接相邻的去噪步。nano 把这些职责放在 AR 和扩散执行路径中，并用 GenStage 表达按块解码。一次块解码内部仍可包含多次模型调用。
+单进程内，`StageConfig` 已经描述阶段身份，编排器可以直接拿到 `BaseStage` 实例并调用 `step()`。拆出 Worker 后，取消与返回可能交错。例如 A 已取消，旧计算才返回，分发器必须丢弃这个迟到的结果。执行边界越独立，越需要明确命令和结果的归属。
+
+## 7. 三种执行范式如何统一？ {#step}
+
+### 7.1 LLMEngine、DiffusionEngine 和 GenStage 每步分别做什么？
+
+- **AR** 先通过 Prefill 建立上下文，再在 Decode 中读取 KV、预测下一个 Token 并追加到序列。调度器决定本轮处理哪些序列。
+- **Diffusion** 在时间步 t 用 Transformer 预测更新量，由采样器更新整块 latent。中间结果通常留在请求状态里，直到达到解码条件。
+- **Generation** 消费一块就绪输入。例如 Token2Wav 把 Codec Token 解码成波形。解码器内部即使多次调用模型，编排器仍可把一次块解码视为一步。
+
+### 7.2 编排器怎样判断该继续还是结束？
 
 `BaseStage` 提供 `add_request`、`update_request`、`has_pending`、`step` 和 `abort`。其中 `step()` 返回一个列表，**空列表表示本轮没有可交付结果**。只要还有待处理请求，编排器就能继续推进。
 
@@ -225,26 +281,24 @@ flowchart TB
 
 这解释了 nano 为什么有 **3 个枚举值、4 种 Stage 实现**。上游 [LingBot-World 拓扑](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/model_executor/models/lingbot_world/pipeline.py)也只声明一个 `DIFFUSION` Stage。nano 用独立的 `CausalDiffusionStage` 表达跨 Chunk 的调度规则。
 
-## 8. 六类模型怎样组合这些阶段？ {#models}
+`has_pending()` 判断阶段是否还有工作，`finished` 标记当前请求在这个阶段是否结束。取消时按 `req_id` 调用 `abort()`。这三个判断分别对应阶段、请求和取消命令。
+
+**第三部分 · 统一抽象与架构演进**
+
+## 8. 同一套抽象如何支持六类模型？ {#models}
+
+六类是 nano 的学习分类。下图按计算依赖排列，虚线表示可选的阶段拆分。
 
 ```mermaid
-flowchart TB
-    O["Orchestrator<br/>按拓扑路由请求与结果"] --> A["AR<br/>自回归生成"]
-    O --> G["GENERATION<br/>直接解码"]
-    O --> D["DIFFUSION<br/>迭代去噪"]
-    A --> Q["01 · 全模态语音<br/>Thinker → Talker"]
-    Q -->|"Codec Tokens"| W["Token2Wav"]
-    G --> W
-    A -.-> U["04 · 统一理解与生成<br/>AR → Diffusion"]
-    D -.-> U
-    D --> I["02 / 03 · 图像与视频<br/>一次生成完整结果"]
-    D --> V["05 · AR-Diffusion<br/>逐 Chunk 生成视频"]
-    D --> P["06 · VLA<br/>生成连续动作"]
-    class A,G,D focus
-    class W,I,V,P history
+flowchart LR
+    Q["01 语音 · Thinker / AR"] --> T["Talker / AR"] --> W["Token2Wav / GEN"]
+    I["02 图像 · 图像 latent"] --> D["DiffusionStage"] --> R["整图或整段视频"]
+    V["03 视频 · 时空 latent"] --> D
+    B["04 理解与生成 · AR"] -.->|"上下文 KV"| G["扩散生成"]
+    C["05 世界模型 · 历史 KV"] --> H["因果扩散"] --> F["视频块"]
+    H -.->|"提交历史"| C
+    P["06 VLA · 视觉语言条件"] --> A["动作去噪"] --> M["动作序列"]
 ```
-
-图中上半部分是执行类型，下半部分是组合示例。六类是 nano 的学习分类。虚线表示候选拓扑，具体模型的拆分取决于它需要在哪些边界交接数据。
 
 | 类别 | 模型示例 | 如何安排计算 |
 |---|---|---|
@@ -271,44 +325,40 @@ flowchart TB
 
 ### 如何判断下一种模型的阶段边界？ {#checklist}
 
-```mermaid
-flowchart TB
-    M["列出模型输入、输出和中间状态"] --> Q{"组件之间需要独立调度吗？"}
-    Q -->|"需要"| A["拆为多个 Stage<br/>声明 input_sources 与 Processor"]
-    Q -->|"不需要"| B["保留单 Stage<br/>内部调用多个模型组件"]
-    A --> C["为每个 Stage 选择执行方式"]
-    B --> C
-    C --> D["确定 step 的粒度与 finished 边界"]
-    D --> S["区分共享权重与请求私有状态"]
-    S --> O["显式装配 Orchestrator"]
-    O --> T["验证输出顺序、取消回收与请求隔离"]
-    class C,D,S focus
-    class T history
-```
+先问两个组件是否需要独立调度。Thinker 可以先返回文字，Talker 可以继续生成，所以拆成两个阶段。再问中间状态是否必须跨阶段传输。若同一个动作生成器反复读取同一次观测的特征，可以把它留在阶段内部。最后为每条输出路径明确完成标志，并验证取消 A 不会清掉 B 的状态。
 
-## 9. 追踪一次请求，从提交到释放 {#lifecycle}
+## 9. 追踪一次完整的推理请求 {#lifecycle}
 
-### Qwen2.5-Omni · 文字已经结束，为什么还要继续调度？ {#qwen}
+### 9.1 Qwen2.5-Omni 的文字已经结束，为什么还要继续调度？ {#qwen}
 
-用户要求“用语音介绍杭州”。下面用 A 表示这次请求。为便于看清每条消息的去向，图中略去没有输出的轮次，入口可以是离线调用方，也可以是后台循环。
+用户 A 说“请用语音介绍杭州”。假设这次请求需要文字和两块音频。下面按一种可能的到达顺序画出在线路径，省略没有输出的轮次。
 
 ```mermaid
 sequenceDiagram
-    participant U as 入口
+    participant U as 用户 A
+    participant S as API Server
+    participant L as AsyncOmni
     participant O as 编排器
-    participant T as Thinker
-    participant K as Talker
-    participant V as Token2Wav
-    U->>O: 提交 A
-    O->>T: 添加输入并推进
-    T-->>O: 文本与隐藏状态
-    O-->>U: A 的文字
-    O->>K: 经 Processor 交付文本条件
-    K-->>O: Codec Token
-    O->>V: 分块后交付
-    V-->>O: 音频块
-    O-->>U: A 的声音
-    Note over U,O: 所需输出全部结束后关闭 A 的结果流
+    participant W as 执行阶段
+    U->>S: 请求文字和语音
+    S->>L: generate(A)
+    L->>O: submit(A)
+    O->>W: 推进 Thinker
+    W-->>O: 文字与隐藏状态
+    O-->>L: 文字结束
+    L-->>S: A 的文字
+    S-->>U: 返回文字，保持连接
+    O->>W: 隐藏状态转成 Talker 输入
+    W-->>O: Codec Token
+    loop 每个就绪的音频块
+        O->>W: Token2Wav 解码
+        W-->>O: 波形与完成标志
+        O-->>L: A 的音频
+        L-->>S: 取出下一块
+        S-->>U: 发送音频
+    end
+    L-->>S: 两条输出路径都已结束
+    S-->>U: 关闭响应流
 ```
 
 [上游 Qwen 拓扑](https://github.com/vllm-project/vllm-omni/blob/8e71d4464f6d8cb24e685d45efeca79566f4ad9b/vllm_omni/model_executor/models/qwen2_5_omni/pipeline.py)与 nano 的 `models/qwen2_5_omni/pipeline.py` 具有相同的两条输出路径。
@@ -319,71 +369,32 @@ sequenceDiagram
 | Talker | `(0,)` | False | — | Codec Token |
 | Token2Wav | `(1,)` | True | 音频 | — |
 
-#### 结果能否返回、是否结束，是两个判断
+`final_output=True` 表示该阶段可以向用户交付结果。`finished=True` 表示这个请求在当前阶段已经结束。入口可以维护一组尚未完成的输出类型。
 
-- **`final_output`** 属于 Stage 配置。Thinker 即使还有下游，也可以直接返回文本。
-- **`finished`** 属于本次 StageOutput。Thinker 已完成时，Talker 和 Token2Wav 仍可能有工作。
+| A 收到的事件 | 还要等什么 | 能否关闭响应？ |
+|---|---|---|
+| 文字，finished=True | 音频 | 否 |
+| 第 1 块音频，finished=False | 音频 | 否 |
+| 第 2 块音频，finished=True | 无 | 是 |
 
-#### Processor 和 Connector 各做什么？
+### 9.2 LingBot 为什么一个 Stage 就能流式输出？ {#lingbot}
 
-以 `async_chunk=True` 为例，第一次收到 Thinker Hidden States 时，Processor 准备 Talker 的 Prefill 输入。后续增量到达时，同一个请求可以继续补充文本条件。
+普通视频扩散在整段采样结束时解码。因果扩散每完成一段就能解码一次，并为下一段保留历史。即使没有下游 Stage，也能多次交付视频。
 
-```mermaid
-flowchart TB
-    A["Thinker 的 StageOutput"] --> P["Qwen25Thinker2TalkerProcessor"]
-    P -->|"首次"| F["inputs_embeds<br/>投影后的特征 + Codec BOS"]
-    P -->|"后续"| T["增量文本条件"]
-    F --> Q["Connector · 队列 0 → 1"]
-    T --> Q
-    Q --> C{"Talker 是否已持有请求 A？"}
-    C -->|"否"| N["add_request"]
-    C -->|"是"| U["update_request"]
-    N --> R["同一 Talker 序列"]
-    U --> R
-    class P,C focus
-    class R history
-```
+nano 的 `tests/test_causal_diffusion_stage.py::test_stream_three_chunks` 用模拟 Pipeline 验证调度行为。三段各去噪四步，十二次调用只有三次产生输出。
 
-Processor 决定内容和分组，Connector 只负责排队交付。比如 Talker 刚生成一个 Codec Token，分块器可以先返回空列表，等到满足 Chunk 长度再向下游发送。
+| 调用轮次 | 新交付的帧数 | 累计帧数 | 是否保留会话 |
+|---|---|---|---|
+| 1～3 | 0 | 0 | 是 |
+| 4 | 9 | 9 | 是 |
+| 5～7 | 0 | 9 | 是 |
+| 8 | 12 | 21 | 是 |
+| 9～11 | 0 | 21 | 是 |
+| 12 | 12 | 33 | 否 |
 
-### LingBot · 为什么单个 Stage 也能流式输出？ {#lingbot}
+### 9.3 两个视频请求交错执行，下一步怎样恢复各自的历史？
 
-普通视频扩散与 AR-Diffusion 都可以使用一个 Stage。差别出现在去噪结束的那个时刻。
-
-```mermaid
-flowchart TB
-    A["完成一次去噪更新"] --> B{"本轮采样完成？"}
-    B -->|"否"| N["暂不输出 · 等下一 Step"]
-    B -->|"是"| D["DiffusionStage<br/>整段 Latent 解码"]
-    B -->|"是"| C["CausalDiffusionStage<br/>当前 Chunk 写回与解码"]
-    D --> F["返回完整视频 · finished=True"]
-    C --> L{"最后一个 Chunk？"}
-    L -->|"否"| H["返回 Chunk · finished=False<br/>保留 Session"]
-    L -->|"是"| E["返回 Chunk · finished=True<br/>释放 Session"]
-    class D,C focus
-    class H,F,E history
-```
-
-左、右路径代表装配时选定的两种实现。普通扩散由 `prepare_fn`、`denoise_step_fn`、`decode_fn` 提供计算。因果扩散还要处理下一个 Chunk 的条件与历史。
-
-#### 33 帧示例 · 12 次调度，3 次输出
-
-下图对应 nano 的 `tests/test_ar_diffusion_integration.py`。它用简化 Pipeline 验证真实的调度、Binding 和 KV 读写，14B 权重的数值对齐另行验证。
-
-```mermaid
-flowchart TB
-    R["请求 A · 3 Chunks × 4 Steps"] --> A["第 1–3 次 · 无输出"]
-    A --> B["第 4 次 · Chunk 0<br/>9 帧 · finished=False"]
-    B --> C["第 5–7 次 · 无输出"]
-    C --> D["第 8 次 · Chunk 1<br/>12 帧 · finished=False"]
-    D --> E["第 9–11 次 · 无输出"]
-    E --> F["第 12 次 · Chunk 2<br/>12 帧 · finished=True"]
-    class B,D,F history
-```
-
-这里没有跨 Stage 的边。每个 Chunk 直接经 `StageOutput → OmniOutput` 返回。**跨 Stage 的 Async Chunk 和单 Stage 的多次输出可以独立使用。**
-
-#### 谁负责在下一步恢复现场？
+Runner 按请求 ID 查找 Session，每次计算只绑定当前请求的 KV。退出本次计算时解除绑定，Session 继续持有历史，直到请求完成或取消。
 
 ```mermaid
 flowchart TB
@@ -403,14 +414,14 @@ flowchart TB
 
 取消请求时，nano 的 `Orchestrator.abort()` 丢弃队列中该请求的数据，通知 Stage 终止并清理 Processor。Runner 关闭模型状态并释放 KV。其他请求继续使用同一个 Pipeline。
 
-读代码时，可以从这三个入口跟踪同一条请求。
+## 10. 从 nano 到完整推理系统 {#evolution}
 
-| 入口 | 关注点 |
-|---|---|
-| `nano_vllm_omni/orchestrator.py` | `submit` 找入口，`step` 按 Stage ID 从大到小轮询，`_deliver_incoming` 区分首次与增量输入 |
-| `nano_vllm_omni/models/qwen2_5_omni/processor.py` | 隐藏状态怎样变成 Talker 输入，Codec Token 怎样按 Chunk 交付 |
-| `tests/test_ar_diffusion_integration.py` | 跟踪第 4、8、12 次调度，检查输出与历史长度，确认结束后 Session 已回收 |
+| 设计阶段 | 当前要解决的问题 | 增加的能力 | 如何判断它起作用了？ |
+|---|---|---|---|
+| V1 · 统一入口 | A 还在生成，B 怎样进入同一个引擎？ | Omni、AsyncOmni、后台循环和按请求分发的队列 | A、B 各自取回结果，取消 A 后 B 继续生成 |
+| V2 · 在线服务 | 远程用户怎样逐块收到结果？ | API Server、流式响应、断开检测 | 客户端收到首块后可以断开，服务端回收该请求 |
+| V3 · 执行隔离 | Talker 移到独立执行环境后，怎样保持调用接口稳定？ | StageWorker、执行命令与结果回传 | 替换执行方式后，阶段依赖、输出顺序约束和取消语义保持一致 |
+
+三步分别改变请求入口、网络交付和执行环境。每一步都沿用同一个阶段契约。实际接入与验证进度见[路线图](./roadmap)。
 
 [六类模型全景](./model_landscape_and_agent_native) · [核心接口](./interfaces) · [LingBot-World 接入实战](./LingBot-World-practice)
-
-**判断请求是否结束，要看它承诺交付的结果。** 对语音请求 A，最后一个文本 Token 只结束了文字分支。对 33 帧视频，第 4 次调度只完成了首段。前者还要等音频，后者还要保留历史。编排器能够复用，正是因为这些差异由阶段自己的状态和输出标记表达。
