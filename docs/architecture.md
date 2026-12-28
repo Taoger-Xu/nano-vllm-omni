@@ -1,48 +1,151 @@
 ---
 pageClass: model-guide
-description: 从加载模型、构造输入、执行推理和获取结果出发，设计统一的 Omni 用户入口与显式的 Model Pipeline。
+description: 从加载模型到获取结果，推导 Omni、模型专属请求和显式 Pipeline 的接口边界，再追踪一次生成如何落到 Stage。
 ---
 
 # User Interface · 用户接口设计
 
-第一次使用 nano-vllm-omni，开发者只需要回答四个问题：**如何加载模型？如何构造输入？如何执行推理？如何获取结果？**
+假设你要做一个语音导游。用户输入“介绍一下杭州”，程序需要显示回答，同时播放语音。第二天，你想给这段介绍配一段西湖视频。**从生成语音换到生成视频，调用代码里哪些地方应该变？**
 
-以“请用语音介绍杭州”为例。用户需要选择说话人、读取文字和音频，无需知道哪个阶段生成 Codec Token，或 KV 缓存分配了多少块。
+[第一部分 · 接口设计动机](#_1-设计目标与非目标) ｜ [第二部分 · 用户接口设计](#pipeline) ｜ [第三部分 · 内部实现机制](#_2-系统分层与核心抽象)
 
-## 1. 第一次调用需要写什么？ {#_1-设计目标与非目标}
-
-### 1.1 当前可用的 Qwen 接口 {#核心目标-保留-vllm-omni-的灵魂}
-
-下面的示例需要 Qwen2.5-Omni-3B 权重和可用的 GPU。模型只加载一次，后续请求复用同一个引擎。
-
-```python
-from nano_vllm_omni.models.qwen2_5_omni import Qwen25OmniEngine, Qwen25OmniRequest
-
-# 1. 加载模型
-engine = Qwen25OmniEngine(model_path="Qwen/Qwen2.5-Omni-3B")
-
-# 2. 构造输入
-request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
-
-# 3. 执行推理
-result = engine.generate_batch([request])[0]
-
-# 4. 获取结果
-print(result.text)
-print(result.audio.shape, result.sample_rate)
-```
-
-单条请求也可以直接调用 `engine.generate(prompt="介绍一下杭州", speaker="Chelsie")`。它在内部构造同一个请求对象，再交给批量接口。
-
-### 1.2 换一个模型，哪些调用应该保持不变？ {#明确的非目标-刻意砍掉的复杂度}
-
-::: info 接口设计提案
-下文的 `Omni`、`AsyncOmni`、`OmniPipeline` 和 `Qwen25OmniPipeline` 是目标接口。当前仓库可运行的写法见上节。
+::: tip 阅读示例
+本文用 `Omni` 和显式 Pipeline 推导目标 API。要直接运行当前仓库，请看[第 5 章的 Qwen 示例](#核心目标-保留-vllm-omni-的灵魂)。
 :::
 
-最短的写法是 `Omni(model="Qwen/Qwen2.5-Omni-3B")`。这会把一个决定留给框架：根据模型路径选择哪套输入处理、阶段组合和输出格式？
+## 1. 从第一性原理理解用户接口 {#_1-设计目标与非目标}
 
-nano 采用**统一入口、显式装配**的设计。调用方直接导入模型的 Pipeline 类，路径只用来定位权重。读代码时，沿着导入就能找到模型实现。
+把“介绍杭州”换成“介绍苏州”，模型权重可以复用，提示词和生成结果却必须换一份。由此可以把用户操作分成两组：**加载时决定用什么模型，每次调用时决定让它做什么。**
+
+| 用户的问题 | 语音导游中的选择 | 生命周期 |
+|---|---|---|
+| 如何加载模型？ | 选择 Qwen2.5-Omni、权重路径和设备 | 加载一次，多次复用 |
+| 如何构造输入？ | 填写提示词和说话人 | 每条请求独立 |
+| 如何执行推理？ | 单条生成、批量生成或逐块接收 | 每次调用选择 |
+| 如何获取结果？ | 读取文字、音频波形和采样率 | 按请求交付 |
+
+```mermaid
+flowchart TB
+    M["Load Model Once"] --> E["Shared Model"]
+    A["Request A · Hangzhou"] --> Q["Generate"]
+    B["Request B · Suzhou"] --> Q
+    E --> Q
+    Q --> X["Result A"]
+    Q --> Y["Result B"]
+    style M fill:#e8edfa,color:#24385d
+    style Q fill:#e4f3ed,color:#205440
+    style A fill:#fff1d6,color:#795313
+    style B fill:#fff1d6,color:#795313
+    class M,Q,A,B request-flow
+```
+
+这里有两个约束。加载模型的成本不应随请求数重复发生。即使苏州的回答先生成，用户也必须拿到与自己输入对应的结果。
+
+## 2. 一个理想的推理接口 {#明确的非目标-刻意砍掉的复杂度}
+
+先写出调用方最希望看到的形式。下面是用来分析设计取舍的假想接口。
+
+```python
+from nano_vllm_omni import Omni
+
+omni = Omni(model="Qwen/Qwen2.5-Omni-3B")
+result = omni.generate(prompt="介绍一下杭州", speaker="Chelsie")
+
+print(result.text)
+print(result.audio, result.sample_rate)
+```
+
+调用只有几行，却把两个问题留给了框架。给定权重路径，怎样选出正确的模型实现？给定 `generate()`，怎样知道哪些参数有效、返回值有哪些字段？
+
+| 模型类别 | 用户需要指定什么 | 用户期望得到什么 |
+|---|---|---|
+| 全模态语音 · Qwen2.5-Omni | 提示词、说话人 | 文字、波形、采样率 |
+| 图像扩散 · FLUX | 提示词、宽高 | 图像 |
+| 视频扩散 · LingBot-Video | 场景描述、帧数 | 视频、帧率 |
+| 理解与生成 · BAGEL | 文本或图像条件、任务类型 | 文本或图像 |
+| 世界模型 · LingBot-World | 场景条件、相机轨迹 | 连续视频块 |
+| 视觉语言动作 · π0.5 | 观测、指令、机器人状态 | 动作序列 |
+
+若把所有参数都放进同一个 `generate(**kwargs)`，给视频模型传入 `speaker` 在调用处也看不出错。若按模型名查找隐藏的注册表，读者还得沿着字符串映射寻找实际加载代码。
+
+## 3. 哪些部分应该统一？ {#boundary}
+
+用一个具体改动检验边界：把“用 Chelsie 的声音介绍杭州”换成“生成 81 帧西湖日出”。两次任务都需要提交、推进、收集结果，但只有语音请求需要说话人，只有视频请求需要帧数。
+
+```mermaid
+flowchart TB
+    Q["Qwen Pipeline + Voice Request"] --> O["Omni.generate(request)"]
+    V["Video Pipeline + Video Request"] --> O
+    O -->|"Qwen instance"| A["Text + Audio"]
+    O -->|"Video instance"| B["Video + FPS"]
+    style Q fill:#e8edfa,color:#24385d
+    style V fill:#e8edfa,color:#24385d
+    style O fill:#e4f3ed,color:#205440
+    style A fill:#fff1d6,color:#795313
+    style B fill:#fff1d6,color:#795313
+    class Q,V,O,A,B request-flow
+```
+
+图中是两个分别绑定模型的实例。**统一的是调用方式，每个实例接受的输入和交付的结果由绑定的模型决定。** 用户显式导入模型类，开发者和 Agent 都能从类名直接定位参数定义与装配代码。
+
+## 4. Pipeline、Request、Omni、Result 各负责什么？ {#pipeline}
+
+```mermaid
+flowchart TB
+    W["Model Weights"] --> P["ModelPipeline"]
+    P --> O["Omni"]
+    I["User Input"] --> R["ModelRequest"]
+    R --> G["generate(request)"]
+    O --> G
+    G --> T["ModelResult"]
+    style P fill:#e8edfa,color:#24385d
+    style R fill:#e8edfa,color:#24385d
+    style O fill:#e4f3ed,color:#205440
+    style T fill:#fff1d6,color:#795313
+    class P,R,O,T request-flow
+```
+
+### 4.1 Pipeline · 如何加载模型？
+
+`Qwen25OmniPipeline.from_pretrained(...)` 负责加载权重、构造 Thinker、Talker 和 Token2Wav，再将各阶段及其输入转换器交给编排器。`PipelineConfig` 只描述连接关系，实际装配后的 Pipeline 才持有可执行对象。
+
+### 4.2 Request · 如何构造输入？
+
+把一次任务所需的参数放在模型专属请求中。同一个导游应用可以复用各自加载的模型，分别构造语音和视频任务。
+
+```python
+voice = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
+video = LingBotVideoRequest(prompt="西湖日出，晨雾散去", num_frames=81)
+```
+
+说话人属于语音请求。设备和权重路径在加载时已确定，无需随每条请求重复传入。
+
+### 4.3 Omni · 如何执行推理？
+
+Omni 为请求分配 ID，调用 Pipeline 转换输入，驱动编排器，再按 ID 收集结果。选哪种方法取决于调用方什么时候需要结果。
+
+| 场景 | 调用方式 | 调用方拿到什么 |
+|---|---|---|
+| 单条离线推理 | `omni.generate(request)` | 一个模型专属 Result |
+| 批量评测 | `omni.generate_batch(requests)` | 与输入顺序一致的结果列表 |
+| 同步流式输出 | `for event in omni.stream(request)` | 当前请求的增量事件 |
+| 在线并发服务 | `async for event in async_omni.generate(request)` | 后台循环分发的增量事件 |
+
+### 4.4 Result · 如何获取结果？
+
+语音播放器需要波形和采样率，视频播放器需要帧序列和帧率。把这些字段放进模型专属 Result，可以从返回类型直接看出如何消费结果。
+
+| 目标 Pipeline | 输入与特有参数 | 结果与可读字段 |
+|---|---|---|
+| `Qwen25OmniPipeline` | `Qwen25OmniRequest` · prompt、speaker | `Qwen25OmniResult` · text、audio、sample_rate |
+| `LingBotVideoPipeline` | `LingBotVideoRequest` · prompt、num_frames | `LingBotVideoResult` · video、fps |
+| `LingBotWorldPipeline` | `LingBotWorldRequest` · prompt、camera_poses | `LingBotWorldResult` · video、fps |
+
+`OmniOutput` 是运行时交付的一次事件，`Result` 是一条请求聚合后的完整结果。语音导游要边生成边播放，就应消费流式事件；要保存整段讲解，则等待完整 Result。
+
+## 5. 完整的用户调用过程 {#usage}
+
+### 5.1 目标接口 · 显式装配，统一调用
 
 ```python
 from nano_vllm_omni import Omni
@@ -63,17 +166,122 @@ print(result.text)
 print(result.audio.shape, result.sample_rate)
 ```
 
-换成视频模型时，调用仍是 `omni.generate(request)`。变化的是绑定的 Pipeline、允许传入的 Request，以及返回的 Result。
+换成视频模型时，只需要换掉加载类、请求类型和结果读取方式。中间仍然调用 `generate(request)`。
 
-| 目标 Pipeline | 输入与特有参数 | 结果与可读字段 |
+```python
+from nano_vllm_omni.models.lingbot_video import LingBotVideoPipeline, LingBotVideoRequest
+
+video_omni = Omni(LingBotVideoPipeline.from_pretrained("/models/LingBot-Video"))
+request = LingBotVideoRequest(prompt="西湖日出，晨雾散去", num_frames=81)
+result = video_omni.generate(request)
+print(result.video.shape, result.fps)
+```
+
+### 5.2 当前可用的 Qwen 接口 {#核心目标-保留-vllm-omni-的灵魂}
+
+当前仓库由 `Qwen25OmniEngine` 同时负责装配和执行。下面的示例需要可访问的 Qwen 权重、模型依赖和可用的 CUDA 设备。
+
+```python
+from nano_vllm_omni.models.qwen2_5_omni import Qwen25OmniEngine, Qwen25OmniRequest
+
+# 1. 加载模型
+engine = Qwen25OmniEngine(model_path="Qwen/Qwen2.5-Omni-3B")
+
+# 2. 构造输入
+request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
+
+# 3. 执行推理
+result = engine.generate_batch([request])[0]
+
+# 4. 获取结果
+print(result.text)
+print(result.audio.shape, result.sample_rate)
+```
+
+单条请求也可以直接调用 `engine.generate(prompt="介绍一下杭州", speaker="Chelsie")`。它在内部构造同一个请求对象，再交给批量接口。
+
+## 6. Protocol 与泛型设计 {#protocol}
+
+既然 Omni 不导入具体模型，它凭什么知道怎样运行一个 Pipeline？把一次调用展开，可以看到入口只需要向模型适配层索取三项能力。
+
+```mermaid
+flowchart TB
+    Q["ModelRequest"] --> U["Omni.generate()"]
+    U --> P["Pipeline.prepare_request()"]
+    P --> S["StagePayload"]
+    S --> O["Orchestrator"]
+    O -->|"0..N per step"| E["OmniOutput"]
+    E -->|"group by req_id"| B["Pipeline.build_result()"]
+    B --> R["ModelResult"]
+    style U fill:#e8edfa,color:#24385d
+    style O fill:#e4f3ed,color:#205440
+    style P fill:#fff1d6,color:#795313
+    style B fill:#fff1d6,color:#795313
+    class U,O,P,B request-flow
+```
+
+| 入口需要什么 | Pipeline 提供什么 | 在 Qwen 中做什么 |
 |---|---|---|
-| `Qwen25OmniPipeline` | `Qwen25OmniRequest` · prompt、speaker | `Qwen25OmniResult` · text、audio、sample_rate |
-| `LingBotVideoPipeline` | `LingBotVideoRequest` · prompt、num_frames | `LingBotVideoResult` · video、fps |
-| `LingBotWorldPipeline` | `LingBotWorldRequest` · prompt、camera_poses | `LingBotWorldResult` · video、fps |
+| 已装配的运行时 | `orchestrator` | 复用已加载的三个阶段 |
+| 能提交的输入 | `prepare_request(request, req_id)` | 编码提示词，准备多模态输入和说话人信息 |
+| 模型专属的完整结果 | `build_result(outputs)` | 解码文字、拼接波形、写入采样率 |
 
-一个 Omni 实例绑定一套 Pipeline。这样，给视频请求误传 `speaker` 时，错误可以在构造输入时暴露。模型专属的类名也让开发者和 Agent 能直接搜索到参数定义。
+### 6.1 Protocol 约束模型提供的能力
 
-## 2. 从 generate() 到 step() 经过哪三层？ {#_2-系统分层与核心抽象}
+`from_pretrained()` 发生在创建 Omni 之前。测试也可以直接传入一个已装配的 CPU 小模型，所以协议无需规定权重从哪里加载。
+
+```python
+from typing import Protocol, TypeVar
+
+from nano_vllm_omni import OmniOutput, Orchestrator, StagePayload
+
+RequestT = TypeVar("RequestT", contravariant=True)
+ResultT = TypeVar("ResultT", covariant=True)
+
+
+class OmniPipeline(Protocol[RequestT, ResultT]):
+    """统一入口依赖的模型适配契约。"""
+
+    @property
+    def orchestrator(self) -> Orchestrator:
+        """返回已经装配好的编排器。"""
+        ...
+
+    def prepare_request(self, request: RequestT, req_id: str) -> StagePayload:
+        """将模型专属请求转换为入口载荷。"""
+        ...
+
+    def build_result(self, outputs: list[OmniOutput]) -> ResultT:
+        """将同一请求的有序输出组装为模型专属结果。"""
+        ...
+```
+
+### 6.2 泛型保留输入与输出的对应关系
+
+下面是类型签名示意，省略批量调度实现。`Req` 和 `Res` 由构造时传入的 Pipeline 确定。
+
+```python
+from typing import Generic
+
+Req = TypeVar("Req")
+Res = TypeVar("Res")
+
+
+class Omni(Generic[Req, Res]):
+    def __init__(self, pipeline: OmniPipeline[Req, Res]) -> None:
+        self.pipeline = pipeline
+
+    def generate(self, request: Req) -> Res:
+        return self.generate_batch([request])[0]
+
+    def generate_batch(self, requests: list[Req]) -> list[Res]:
+        """按输入顺序返回每条请求的结果。"""
+        ...
+```
+
+当 Qwen Pipeline 的类型标注完整时，静态检查器可以推断 `generate(Qwen25OmniRequest) → Qwen25OmniResult`，也能提前发现把视频请求传给语音实例的错误。运行时仍需由模型校验帧数、图像尺寸等具体取值。
+
+## 7. User / Runtime / Execution Interface {#_2-系统分层与核心抽象}
 
 ```mermaid
 flowchart TB
@@ -123,125 +331,7 @@ flowchart TB
 
 图中的三层描述运行时调用关系。**Pipeline 负责在加载时把这些组件装配起来，在请求进出时转换数据。** 进入调度循环后，编排器只调用统一的阶段接口。
 
-## 3. 为什么需要 Model Pipeline？ {#pipeline}
-
-如果 Omni 直接处理 `speaker`、相机轨迹和视频帧率，每增加一种模型就要修改入口。把模型差异留在请求进入和结果离开的位置，调度逻辑就能复用。
-
-```mermaid
-flowchart TB
-    Q["ModelRequest"] --> U["Omni.generate()"]
-    U --> P["Pipeline.prepare_request()"]
-    P --> S["StagePayload"]
-    S --> O["Orchestrator"]
-    O -->|"0..N per step"| E["OmniOutput"]
-    E -->|"group by req_id"| B["Pipeline.build_result()"]
-    B --> R["ModelResult"]
-    style U fill:#e8edfa,color:#24385d
-    style O fill:#e4f3ed,color:#205440
-    style P fill:#fff1d6,color:#795313
-    style B fill:#fff1d6,color:#795313
-    class U,O,P,B request-flow
-```
-
-### 3.1 如何获得已经装配好的流水线？
-
-`PipelineConfig` 描述阶段和依赖。模型 Pipeline 的 `from_pretrained()` 加载权重，构造实际 Stage、Processor 和 Connector，最后装配 `Orchestrator`。Omni 通过 `pipeline.orchestrator` 取得这个实例，后续请求复用已加载的权重。
-
-### 3.2 如何把用户请求转换为 StagePayload？ {#add-request}
-
-Omni 分配 `req_id`，再调用 `prepare_request(request, req_id)`。Qwen 适配层编码提示词，处理图片和音频，将说话人写入元数据。返回的 `StagePayload` 携带请求 ID、Token 和多模态输入，可以直接交给 `submit()`。
-
-这里有两个不同的转换位置。**prepare_request** 处理用户输入到入口阶段的转换。**StageInputProcessor** 处理两个阶段之间的转换，例如把 Thinker 的隐藏状态投影成 Talker 的输入。
-
-### 3.3 如何把多次输出还原成一个 Result？
-
-假设连续三次收到下面的结果。A 请求文字和语音，B 是另一条请求。
-
-| 到达顺序 | 事件 | 入口如何处理 |
-|---|---|---|
-| 1 | A 的文字结束 | 保存文字，继续等 A 的音频 |
-| 2 | B 的音频块 | 归入 B，不能混入 A |
-| 3 | A 的最后一块音频 | A 的两条输出路径均已结束，可以构造结果 |
-
-Omni 按 `req_id` 分组，确认请求所需的输出阶段都完成后，把该请求的输出交给 `build_result()`。Qwen 适配层解码文本、拼接波形并填入采样率。视频适配层则按块序号组合帧并返回帧率。
-
-## 4. 怎样用 Protocol 约束不同 Pipeline？ {#protocol}
-
-统一入口只依赖上面的三个能力。加载方式由具体模型决定，因此 `from_pretrained()` 无需成为运行时契约的一部分。
-
-```python
-from typing import Protocol, TypeVar
-
-from nano_vllm_omni import OmniOutput, Orchestrator, StagePayload
-
-RequestT = TypeVar("RequestT", contravariant=True)
-ResultT = TypeVar("ResultT", covariant=True)
-
-
-class OmniPipeline(Protocol[RequestT, ResultT]):
-    """统一入口依赖的模型适配契约。"""
-
-    @property
-    def orchestrator(self) -> Orchestrator:
-        """返回已经装配好的编排器。"""
-        ...
-
-    def prepare_request(self, request: RequestT, req_id: str) -> StagePayload:
-        """将模型专属请求转换为入口载荷。"""
-        ...
-
-    def build_result(self, outputs: list[OmniOutput]) -> ResultT:
-        """将同一请求的有序输出组装为模型专属结果。"""
-        ...
-```
-
-具体 Pipeline 实现这三个成员即可。统一入口用泛型把参数与返回值关联起来，下面只列出同步入口的类型签名。
-
-```python
-from typing import Generic
-
-Req = TypeVar("Req")
-Res = TypeVar("Res")
-
-
-class Omni(Generic[Req, Res]):
-    def __init__(self, pipeline: OmniPipeline[Req, Res]) -> None:
-        self.pipeline = pipeline
-
-    def generate(self, request: Req) -> Res:
-        return self.generate_batch([request])[0]
-
-    def generate_batch(self, requests: list[Req]) -> list[Res]:
-        """按输入顺序返回每条请求的结果。"""
-        ...
-```
-
-当 Qwen Pipeline 的方法标注明确时，类型检查器可以推断 `generate(Qwen25OmniRequest) → Qwen25OmniResult`。这让 IDE 能补全 `result.audio`，也能提前报告把视频请求传给语音 Pipeline 的错误。
-
-## 5. 同步、异步与手动调度怎么选？ {#step}
-
-| 场景 | 调用方式 | 调用方拿到什么 |
-|---|---|---|
-| 单条离线推理 | `omni.generate(request)` | 一个模型专属 Result |
-| 批量评测 | `omni.generate_batch(requests)` | 与输入顺序一致的结果列表 |
-| 同步流式输出 | `for event in omni.stream(request)` | 当前请求的增量事件 |
-| 在线并发服务 | `async for event in async_omni.generate(request)` | 后台循环分发的增量事件 |
-| 框架调试 | `orchestrator.step()` | 本轮所有请求的零到多个 OmniOutput |
-
-完整结果需要聚合，流式接口可以在每个块就绪时交付。两种接口可复用同一套阶段实现。对同一个编排器，应由一个执行者推进调度，避免两个调用方取走彼此的输出。详见[谁驱动推理？](./review#entrypoints)。
-
-### 如何提交、取消和推进请求？ {#abort-request}
-
-下面是现有 nano 代码里的两层方法。概念接口中的 `abort_request()` 在这两层都叫 `abort()`。
-
-| 操作 | 整条流水线 · `Orchestrator` | 单个阶段 · `BaseStage` |
-|---|---|---|
-| 加入 | `submit(payload) → str`，返回请求 ID | `add_request(payload)` 创建本阶段的状态 |
-| 取消 | `abort(req_id)` 通知所有可能持有状态的组件 | `abort(req_id)` 回收该阶段的请求资源 |
-| 推进 | `step() → list[OmniOutput]` | `step() → list[StageOutput]` |
-| 查询 | `has_pending()` 检查所有阶段与连接队列 | `has_pending()` 检查阶段内部的工作 |
-
-### 五个核心组件契约 {#五个核心组件契约}
+### 五个核心组件怎样分工？ {#五个核心组件契约}
 
 | 抽象 | 它负责的决策 | 为什么单独拆出 |
 |---|---|---|
@@ -251,7 +341,59 @@ class Omni(Generic[Req, Res]):
 | `StageInputProcessor` | 怎样把上游结果转换为下游输入 | 隐藏状态投影、分块和上下文拼接由具体模型决定 |
 | `Connector` | 数据沿哪条边排队，如何按请求清理 | 下游可以在下一轮取走数据，无需上游直接调用它 |
 
-### 如何从现有代码读到这套设计？ {#verification}
+这里有两次输入转换。`prepare_request()` 把用户的提示词变成入口载荷，`StageInputProcessor` 把 Thinker 的隐藏状态变成 Talker 的条件。前者在请求进入流水线前执行，后者在阶段之间执行。
+
+## 8. 请求生命周期：submit、step、abort 如何协作？ {#lifecycle}
+
+```mermaid
+flowchart TB
+    A["submit(A)"] --> P["Pending"]
+    P --> S["step()"]
+    S --> O["Deliver 0..N Outputs"]
+    O -.->|"more work"| P
+    O -->|"all requested outputs done"| F["Complete A"]
+    P -->|"abort(A)"| X["Cancel A"]
+    F --> R["Release Request State"]
+    X --> R
+    style A fill:#e8edfa,color:#24385d
+    style S fill:#e4f3ed,color:#205440
+    style F fill:#fff1d6,color:#795313
+    style X fill:#fff1d6,color:#795313
+    class A,S,F,X request-flow
+```
+
+### 8.1 submit · 请求从哪里进入？ {#add-request}
+
+`submit(payload)` 找到所有没有上游的入口阶段。杭州语音请求先进入 Thinker。Talker 在首次收到条件时调用 `add_request()`，收到后续文本条件时用 `update_request()` 追加到同一条序列。
+
+### 8.2 step · 第一个结果到达时能否返回？ {#step}
+
+一次 `Orchestrator.step()` 可能返回零个或多个请求的结果。假设 A 要同时生成文字和语音，B 是另一个用户的请求。
+
+| 到达顺序 | 事件 | 入口如何处理 |
+|---|---|---|
+| 1 | A 的文字结束 | 保存文字，继续等 A 的音频 |
+| 2 | B 的音频块 | 归入 B，不能混入 A |
+| 3 | A 的最后一块音频 | A 的两条输出路径均已结束，可以构造结果 |
+
+`finished=True` 只说明当前阶段已经结束。A 的文字完成后仍要等音频；A 的所有目标输出都结束后，也不必等 B。批量接口还要按原始请求顺序排列完整结果。
+
+### 8.3 abort · 用户中途退出怎么办？ {#abort-request}
+
+如果 A 已收到文字却不再需要声音，`abort(A)` 会移除队列中 A 的数据，通知各阶段释放请求状态，并清理分块器中尚未交付的编码。B 可以继续复用模型权重。
+
+| 操作 | 整条流水线 · `Orchestrator` | 单个阶段 · `BaseStage` |
+|---|---|---|
+| 加入 | `submit(payload) → str`，返回请求 ID | `add_request(payload)` 创建本阶段的状态 |
+| 取消 | `abort(req_id)` 通知所有可能持有状态的组件 | `abort(req_id)` 回收该阶段的请求资源 |
+| 推进 | `step() → list[OmniOutput]` | `step() → list[StageOutput]` |
+| 查询 | `has_pending()` 检查所有阶段与连接队列 | `has_pending()` 检查阶段内部的工作 |
+
+在现有运行时中，可以手动调用这三个方法。若后台循环已接管编排器，应由它统一推进，避免多个调用方取走彼此的输出。详见[用户接口层](./review#entrypoints)。
+
+## 9. 模型接入与扩展 {#verification}
+
+### 9.1 从已有实现提取模型适配层
 
 打开 `nano_vllm_omni/models/qwen2_5_omni/engine.py`，按下面的顺序追踪一条请求。
 
@@ -262,7 +404,31 @@ class Omni(Generic[Req, Res]):
 | `generate_batch()` 中的 ID 分配、提交与循环 | 统一入口负责请求管理 |
 | 文本解码、波形拼接与结果构造 | 实现 `build_result()` |
 
-检查分层是否清楚，可以问一个问题：接入另一种视频模型时，能否只增加显式的 Pipeline、Request、Result 和相应计算模块，同时保持通用入口无需导入新模型？
+### 9.2 接入视频模型时需要增加什么？
+
+以目标接口 `LingBotVideoPipeline` 为例，先定义输入和结果，再决定如何装配执行阶段。
+
+```mermaid
+flowchart TB
+    R["LingBotVideoRequest"] --> P["prepare_request()"]
+    P --> S["StagePayload"]
+    S --> O["Orchestrator"]
+    O --> D["DiffusionStage"]
+    D -->|"StageOutput"| E["OmniOutput"]
+    E --> B["build_result()"]
+    B --> V["LingBotVideoResult"]
+    style R fill:#e8edfa,color:#24385d
+    style P fill:#e4f3ed,color:#205440
+    style O fill:#fff1d6,color:#795313
+    class R,P,O request-flow
+```
+
+1. **定义类型。** 在模型包中声明带模型前缀的 Request 和 Result，明确帧数、分辨率、视频张量与帧率。
+2. **装配计算。** 复用已有去噪调度，将模型特有的条件编码、Transformer 前向和解码留在适配层。
+3. **实现转换。** 将每次请求的参数写入约定的载荷字段，按请求 ID 和块序号组装结果。新增跨阶段键时在 `payload.py` 中显式声明。
+4. **验证隔离。** 用 CPU 迷你权重提交 A、B 两条请求。让 B 先结束，检查返回顺序；再取消 A，确认 B 的输出和缓存不受影响。
+
+若现有阶段契约足以表达模型的计算过程，新增模型无需修改 Omni，也无需把模型名加入字符串注册表。模型接入者可以从显式导入一路追到权重加载、输入转换和结果构造。
 
 继续阅读：[推理系统总览](./review) · [核心接口](./interfaces) · [Qwen2.5-Omni 接入实战](./Qwen2.5-Omni-3B-practice)
 
