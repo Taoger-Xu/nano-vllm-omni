@@ -302,36 +302,43 @@ flowchart TB
 
 **用户按下 W 键之后，LingBot-World 如何让画面产生向前移动的效果？**
 
+以森林道路为例。用户预设三个 Chunk 的动作，先静止，再前进，最后右转。下面跟踪 Chunk 1 的三次 W，看看按键如何变成 Transformer 能使用的空间条件。
+
 ```mermaid
-flowchart LR
-    A["Camera Actions<br/>用户想做什么"] --> B["Camera Pose<br/>相机在哪里，朝向哪里"]
-    B --> C["Camera Condition<br/>Transformer 接收什么"]
-    style A fill:#e8edfa,color:#24385d
-    style B fill:#fff1d6,color:#795313
-    style C fill:#e4f3ed,color:#205440
+flowchart TB
+    S["CameraActionScript<br/>整个 Request 的用户操作"]
+    S --> F["CameraActionFrames<br/>当前 Chunk 的用户操作"]
+    F --> T["CameraTrajectory<br/>当前 Chunk 的相机轨迹"]
+    T --> C["Camera Condition<br/>Transformer 的输入"]
+
+    style S fill:#e8edfa,color:#24385d
+    style F fill:#e4f3ed,color:#205440
+    style T fill:#fff1d6,color:#795313
+    style C fill:#f0eafa,color:#513a78
 ```
 
-以森林道路为例，用户在 Offline Replay 中预设三个 Chunk 的动作。Camera Processor 将动作转换为相机轨迹，再根据相邻位姿和内参生成像素射线，重排为当前 Chunk 的相机条件。
+**当前进度**　nano 已实现 Offline Replay 的动作解析和 [Transformer 相机调制](#dit)。4.3 和 4.4 中的轨迹计算与射线编码是待接入的设计。
+
+### 4.1 CameraActionScript · 整个 Request 要执行哪些动作？
+
+`CameraActionScript` 按 Chunk 组织动作。解析器把每个动作别名展开为当前 Chunk 内各个 Latent Frame 的按键组合。
 
 ```python
+CameraActionFrames = tuple[tuple[str, ...], ...]
+CameraActionScript = tuple[CameraActionFrames, ...]
+
 camera_actions = ("static", "forward", "turn_right")
-# 480 × 832 输入下，Transformer 需要的单个 Chunk 的条件形状
-camera_condition.shape  # [1, 384, 3, 60, 104]
-```
-
-[![从 W 键到相机前进，展示三个 Latent Frame 的位姿、射线编码和森林道路视角变化](/lingbot-camera-forward.svg)](/lingbot-camera-forward.svg)
-
-Transformer 在每层 Self-Attention 后用相机条件调制视频特征，引导去噪。解码后，路边近处的树会逐渐变大并向两侧移动。图中是预期视角变化示意。
-
-**当前进度**　nano 用 Offline Replay 模拟按键。下文的动作解析和 [Transformer 相机调制](#dit) 已实现，位姿积分与射线编码待接入。
-
-### 4.1 Camera Actions · 如何表示用户的动作？
-
-`CameraActionScript` 保存整个 Request 的动作。每个 Chunk 对应一组 `CameraActionFrames`，其中每个 Latent Frame 都有独立的按键组合。
-
-```python
 script = parse_camera_action_script(camera_actions, frames_per_chunk=3)
+
+# Chunk 0、1、2 分别对应静止、前进、右转
+# (
+#     ((), (), ()),
+#     (("w",), ("w",), ("w",)),
+#     (("l",), ("l",), ("l",)),
+# )
 ```
+
+### 4.2 CameraActionFrames · 当前 Chunk 的每个 Latent Frame 按了哪些键？
 
 ```mermaid
 flowchart TB
@@ -357,135 +364,22 @@ flowchart TB
 ```
 
 ```python
-script[1]        # Chunk 1 的三组按键 (("w",), ("w",), ("w",))
-script[1][0]     # Latent Frame 3 的全部按键 ("w",)
-script[1][0][0]  # 第一个按键 "w"
+actions = script[1]  # (("w",), ("w",), ("w",))
+actions[0]           # ("w",) · Latent Frame 3 的全部按键
+actions[0][0]        # "w" · 第一个按键
 ```
 
-#### Action Parser · 两种输入如何解析？
-
-```mermaid
-flowchart TB
-    INPUT["用户输入"] --> PARSE["parse_camera_action_script()"]
-    PARSE --> CHECK{"当前 Chunk<br/>是否为字符串？"}
-
-    CHECK -->|是| EXPAND["_expand_chunk_action()"]
-    CHECK -->|否| NORMALIZE["_normalize_actions()"]
-
-    EXPAND --> FRAMES["CameraActionFrames"]
-    NORMALIZE --> FRAMES
-    FRAMES --> SCRIPT["CameraActionScript"]
-
-    style PARSE fill:#e8edfa,color:#24385d
-    style EXPAND fill:#fff1d6,color:#795313
-    style NORMALIZE fill:#fff1d6,color:#795313
-    style SCRIPT fill:#e4f3ed,color:#205440
-```
-
-| 函数 | 职责 |
-|---|---|
-| `parse_camera_action_script()` | 解析整个请求，校验每个 Chunk 的动作组数 |
-| `_expand_chunk_action()` | 将 `"forward"` 展开为三组 `("w",)` |
-| `_normalize_actions()` | 逐组校验、统一大小写、去重并排序，例如 `("L", "w", "W")` 得到 `("w", "l")` |
+内层 Tuple 表示同时按下的键。`()` 表示静止，`("w", "l")` 表示前进并右转。此时只知道操作，计算位置还需要上一时刻的相机朝向和位置。
 
 <span id="camera-plan"></span>
 
-### 4.2 Camera Geometry · 如何描述一台相机？
+### 4.3 CameraTrajectory · 三次 W 让相机移动到了哪里？
 
-**接入设计**　4.2–4.4 沿用 vLLM-Omni 的 [相机控制约定](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/actions.py)。按下 W 后，外参决定相机从哪里出发、朝哪个方向移动。内参决定每个像素在相机坐标系中的射线方向。
-
-```mermaid
-flowchart TB
-    C["Camera"]
-    C --> E["Extrinsics<br/>相机外参"]
-    C --> I["Intrinsics<br/>相机内参"]
-    E --> R["Rotation<br/>3 × 3"]
-    E --> T["Translation<br/>3"]
-    R --> D["相机朝向"]
-    T --> P["相机位置"]
-    I --> F["fx · fy<br/>焦距"]
-    I --> O["cx · cy<br/>主点"]
-    style E fill:#e8edfa,color:#24385d
-    style I fill:#e4f3ed,color:#205440
-    style R fill:#fff1d6,color:#795313
-    style T fill:#fff1d6,color:#795313
-```
-
-#### Extrinsics · 相机外参
-
-LingBot-World 使用 Camera-to-World 矩阵（C2W）表示相机位姿。前三列是相机各轴在世界坐标系中的方向，最后一列记录相机位置。
-
-$$
-T = \begin{bmatrix}
-r_{00} & r_{01} & r_{02} & t_x \\
-r_{10} & r_{11} & r_{12} & t_y \\
-r_{20} & r_{21} & r_{22} & t_z \\
-0 & 0 & 0 & 1
-\end{bmatrix}
-$$
-
-```python
-rotation = pose[:3, :3]
-position = pose[:3, 3]
-right = rotation[:, 0]    # 相机右方向
-forward = rotation[:, 2]  # 相机前方向
-```
-
-#### Intrinsics · 相机内参
-
-以 480 × 832 的输入为例，控制器使用 500 像素的焦距，主点位于图像中心。
-
-$$
-K = \begin{bmatrix}
-f_x & 0 & c_x \\
-0 & f_y & c_y \\
-0 & 0 & 1
-\end{bmatrix}
-= \begin{bmatrix}
-500 & 0 & 416 \\
-0 & 500 & 240 \\
-0 & 0 & 1
-\end{bmatrix}
-$$
-
-轨迹中只保存四个值 `[fx, fy, cx, cy]`。上游以 832 × 480（宽 × 高）为参考坐标系，生成射线时再将内参缩放到目标分辨率。
-
-### 4.3 Camera Pose Integration · 动作如何改变相机位姿？
-
-每个 Latent Frame 更新一次位姿。**先旋转，再沿新朝向的水平分量平移。**
-
-| 按键 | 动作 | 单次变化 |
-|---|---|---|
-| W / S | 前进 / 后退 | 0.05 |
-| A / D | 左移 / 右移 | 0.05 |
-| J / L | Yaw，左转 / 右转 | −6° / +6° |
-| I / K | Pitch，抬头 / 低头 | +4° / −4° |
-
-```mermaid
-flowchart TB
-    A["Camera Actions"] --> R["Rotation Update"]
-    P["Previous Camera Pose"] --> R
-    R --> F["Forward Direction"]
-    R --> RIGHT["Right Direction"]
-    F --> T["Translation Update"]
-    RIGHT --> T
-    P -->|上一次位置| T
-    A -->|WASD| T
-    R --> POSE["New Camera Pose<br/>4 × 4"]
-    T --> POSE
-    style A fill:#fff1d6,color:#795313
-    style R fill:#e8edfa,color:#24385d
-    style T fill:#f0eafa,color:#513a78
-    style POSE fill:#e4f3ed,color:#205440
-```
-
-#### 连续前进
-
-沿用 Chunk 1 的 `script[1]`。相机从原点出发，初始朝向 +Z。连续三次 W 只改变位置。
+按 [vLLM-Omni 的运动规则](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/actions.py)，每次 W 沿相机前方在水平面上的投影移动约 0.05 个单位。Chunk 0 结束时相机位于原点，朝向 +Z，因此 Chunk 1 只有 Z 坐标变化。
 
 ```mermaid
 flowchart LR
-    A["Pose 2<br/>Z = 0"] -->|W| B["Latent Frame 3<br/>Z ≈ 0.05"]
+    A["Latent Frame 2<br/>Z = 0"] -->|W| B["Latent Frame 3<br/>Z ≈ 0.05"]
     B -->|W| C["Latent Frame 4<br/>Z ≈ 0.10"]
     C -->|W| D["Latent Frame 5<br/>Z ≈ 0.15"]
     style A fill:#e8edfa,color:#24385d
@@ -494,23 +388,7 @@ flowchart LR
     style D fill:#fff1d6,color:#795313
 ```
 
-#### 前进并右转
-
-如果把第一个动作换成 `("w", "l")`，相机先向右转 6°。同样前进约 0.05，这次位移为 `(0.00523, 0, 0.04973)`，X 和 Z 同时变化。
-
-```python
-# 单个 Latent Frame 的伪代码，角度已转换为弧度
-rotation = rotation_y(yaw_delta) @ rotation @ rotation_x(pitch_delta)
-forward = normalize_horizontal(rotation[:, 2])
-right = normalize_horizontal(rotation[:, 0])
-position += forward * forward_speed + right * right_speed
-```
-
-Yaw 绕世界 Y 轴旋转，Pitch 绕相机自身的 X 轴旋转。若本次 Pitch 变化会让累计角度超出 ±85°，控制器跳过这次 Pitch 更新。
-
-### 4.4 CameraTrajectory · 如何保存一个 Chunk 的轨迹？
-
-每执行一组按键就记录一个 C2W。以 Chunk 1 为例，图中的 Pose 0、1、2 是 Chunk 内的局部索引，分别对应 Latent Frame 3、4、5。
+`CameraTrajectory` 为每个 Latent Frame 配对保存位姿和内参。第 0 组对应 Latent Frame 3，即第一次 W 执行后的相机。
 
 ```mermaid
 flowchart TB
@@ -526,43 +404,41 @@ flowchart TB
     I --> FY["fy"]
     I --> CX["cx"]
     I --> CY["cy"]
-    style T fill:#e8edfa,color:#24385d
-    style P fill:#fff1d6,color:#795313
+    style T fill:#fff1d6,color:#795313
+    style P fill:#e8edfa,color:#24385d
     style I fill:#e4f3ed,color:#205440
 ```
 
-```python
-@dataclass(frozen=True)
-class CameraTrajectory:
-    poses: torch.Tensor       # [3, 4, 4] · FP64
-    intrinsics: torch.Tensor  # [3, 4] · FP32
-```
+| 字段 | Chunk 1 的第一个 Latent Frame |
+|---|---|
+| `poses[0]` | 4 × 4 的 Camera-to-World 矩阵。左上角 3 × 3 表示朝向，最后一列的前三项是位置，约为 `(0, 0, 0.05)` |
+| `intrinsics[0]` | 控制器在 480 × 832 下使用 `(fx, fy, cx, cy) = (500, 500, 416, 240)`。前两项是焦距，后两项是主点，单位均为像素 |
 
-#### 跨 Chunk 的位姿连续性
+**跨 Chunk 如何衔接？** Chunk 1 结束时，当前请求的 Model State 保存末尾位姿和累计 Pitch。Chunk 2 从 Z ≈ 0.15 处开始右转。计算相对位姿时还需用到上一 Chunk 的末尾位姿，才能保留新 Chunk 第一次操作产生的位移。
 
-Chunk 2 从 Chunk 1 的末尾位置 `Z ≈ 0.15` 开始右转。首个 Chunk 以单位矩阵和零 Pitch 起步，后续每个 Chunk 从当前请求的 Model State 恢复位姿和累计 Pitch。
+### 4.4 Camera Condition · Transformer 如何感知前进？
+
+内参决定每个像素对应的射线方向，相对位姿把射线变换到相应的坐标系。[上游射线编码](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/camera.py) 为每条射线保存 3 个原点分量和 3 个单位方向分量。
 
 ```mermaid
 flowchart TB
-    S["LingBotWorldModelState"]
-    S --> P["camera_pose"]
-    S --> PIT["camera_pitch"]
-    S --> A["camera_action_script"]
-    P --> INT["integrate_camera_actions()"]
-    PIT --> INT
-    A -->|当前 Chunk| INT
-    INT --> TRAJ["CameraTrajectory"]
-    INT --> NP["Updated Pitch"]
-    TRAJ --> LAST["poses[-1]"]
-    LAST -.->|保存| P
-    NP -.->|保存| PIT
-    TRAJ --> NEXT["Relative Pose"]
-    style S fill:#e8edfa,color:#24385d
-    style INT fill:#f0eafa,color:#513a78
-    style TRAJ fill:#e4f3ed,color:#205440
+    T["CameraTrajectory"] --> P["Relative Pose"]
+    T --> I["Intrinsics"]
+    P --> R["Ray Features<br/>3 × 6 × 480 × 832"]
+    I --> R
+    R --> S["每个 8 × 8 区域重排到通道维<br/>6 × 8 × 8 = 384"]
+    S --> C["Camera Condition<br/>1 × 384 × 3 × 60 × 104"]
+    C --> E["Camera Embedding<br/>1 × 4680 × 5120"]
+    E --> B["Transformer Block<br/>Self-Attention 后调制视频特征"]
+    style T fill:#fff1d6,color:#795313
+    style R fill:#e4f3ed,color:#205440
+    style C fill:#f0eafa,color:#513a78
+    style B fill:#e8edfa,color:#24385d
 ```
 
-不同请求共享 Camera Processor，各自保存运动状态。后续计算相对位姿时还要保留上一 Chunk 的末尾 C2W，才能算出当前 Chunk 第一个动作产生的位移。
+同一 Chunk 的四次 Probe 和一次 Clean Forward 复用同一份 Camera Condition。下图展示预期的前进效果，路边近处的树逐渐变大并向画面两侧移动。
+
+[![从 W 键到相机前进，展示三个 Latent Frame 的位姿、射线编码和森林道路视角变化](/lingbot-camera-forward.svg)](/lingbot-camera-forward.svg)
 
 ## 05 · DMD：四次 Probe，一次 Commit {#dmd}
 
