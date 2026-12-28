@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="374" viewBox="0 0 840 374" role="img" aria-labelledby="title desc">
+<title id="title">Block-causal Attention</title><desc id="desc">按行查看 Video Query 可读的 KV。绿色为历史，蓝色为当前，灰色为未来。</desc>
+<style>text{font:17px system-ui,"Noto Sans CJK SC",sans-serif;fill:#24385d;text-anchor:middle} .head{font-weight:650} .small{font-size:15px} .faint{fill:#788598} .green{fill:#205440;font-weight:650}</style>
+<rect width="840" height="374" rx="18" fill="#f8fafc"/>
+<text x="420" y="35" class="head">Block-causal Attention · Video Query 可见范围</text>
+<text x="112" y="80" class="small">Query ↓   KV →</text>
+<text x="311" y="80" class="head">Prefill</text>
+<text x="112" y="134" class="head">Prefill</text>
+<rect x="215" y="98" width="192" height="66" rx="9" fill="#e8edfa"/>
+<text x="311" y="137" class="head">当前 · 可读</text>
+<rect x="417" y="98" width="192" height="66" rx="9" fill="#edf0f5"/>
+<text x="513" y="137" class="faint">未来 · 屏蔽</text>
+<rect x="619" y="98" width="192" height="66" rx="9" fill="#edf0f5"/>
+<text x="715" y="137" class="faint">未来 · 屏蔽</text>
+<text x="513" y="80" class="head">Chunk 1</text>
+<text x="112" y="212" class="head">Chunk 1</text>
+<rect x="215" y="176" width="192" height="66" rx="9" fill="#e4f3ed"/>
+<text x="311" y="215" class="green">历史 · 可读</text>
+<rect x="417" y="176" width="192" height="66" rx="9" fill="#e8edfa"/>
+<text x="513" y="215" class="head">当前 · 可读</text>
+<rect x="619" y="176" width="192" height="66" rx="9" fill="#edf0f5"/>
+<text x="715" y="215" class="faint">未来 · 屏蔽</text>
+<text x="715" y="80" class="head">Chunk 2</text>
+<text x="112" y="290" class="head">Chunk 2</text>
+<rect x="215" y="254" width="192" height="66" rx="9" fill="#e4f3ed"/>
+<text x="311" y="293" class="green">历史 · 可读</text>
+<rect x="417" y="254" width="192" height="66" rx="9" fill="#e4f3ed"/>
+<text x="513" y="293" class="green">历史 · 可读</text>
+<rect x="619" y="254" width="192" height="66" rx="9" fill="#e8edfa"/>
+<text x="715" y="293" class="head">当前 · 可读</text>
+<text x="420" y="352" class="small">每格代表一组视频与语音位置。固定的文本与参考图条件另行读取。</text>
+</svg>

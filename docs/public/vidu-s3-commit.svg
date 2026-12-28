@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="356" viewBox="0 0 840 356" role="img" aria-labelledby="title desc">
+<title id="title">Forward 与 KV Commit</title><desc id="desc">LingBot 标准路径四次预测后单独写回，Avatar Pro 第一个生成 Chunk 额外写回，其后普通 Chunk 在第三次预测写回。</desc>
+<style>text{font:17px system-ui,"Noto Sans CJK SC",sans-serif;fill:#24385d;text-anchor:middle} .head{font-weight:650} .small{font-size:15px} .faint{fill:#788598} .green{fill:#205440;font-weight:650}</style>
+<rect width="840" height="356" rx="18" fill="#f8fafc"/>
+<text x="420" y="36" class="head">一次生成 Chunk 的 Forward 顺序</text>
+<text x="276" y="78" class="small">Forward 1</text>
+<text x="398" y="78" class="small">Forward 2</text>
+<text x="520" y="78" class="small">Forward 3</text>
+<text x="642" y="78" class="small">Forward 4</text>
+<text x="764" y="78" class="small">Forward 5</text>
+<text x="110" y="117" class="head">LingBot-World</text>
+<text x="110" y="140" class="small">标准写回</text>
+<rect x="220" y="95" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="276" y="129" class="">预测 1</text>
+<rect x="342" y="95" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="398" y="129" class="">预测 2</text>
+<rect x="464" y="95" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="520" y="129" class="">预测 3</text>
+<rect x="586" y="95" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="642" y="129" class="">预测 4</text>
+<rect x="708" y="95" width="112" height="56" rx="9" fill="#e4f3ed"/>
+<text x="764" y="118" class="head">Clean</text>
+<text x="764" y="139" class="green">写回 KV</text>
+<text x="110" y="191" class="head">Avatar Pro</text>
+<text x="110" y="214" class="small">Chunk 1 · Sink</text>
+<rect x="220" y="169" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="276" y="203" class="">预测 1</text>
+<rect x="342" y="169" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="398" y="203" class="">预测 2</text>
+<rect x="464" y="169" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="520" y="203" class="">预测 3</text>
+<rect x="586" y="169" width="112" height="56" rx="9" fill="#e4f3ed"/>
+<text x="642" y="192" class="head">Clean</text>
+<text x="642" y="213" class="green">写回 KV</text>
+<text x="110" y="265" class="head">Avatar Pro</text>
+<text x="110" y="288" class="small">Chunk 2 · 普通</text>
+<rect x="220" y="243" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="276" y="277" class="">预测 1</text>
+<rect x="342" y="243" width="112" height="56" rx="9" fill="#e8edfa"/>
+<text x="398" y="277" class="">预测 2</text>
+<rect x="464" y="243" width="112" height="56" rx="9" fill="#e4f3ed"/>
+<text x="520" y="266" class="head">预测 3</text>
+<text x="520" y="287" class="green">写回 KV</text>
+<text x="420" y="337" class="small">蓝色只读取历史。绿色标出产生待提交 KV 的那次 Forward，不含初始人像 Prefill。</text>
+</svg>
