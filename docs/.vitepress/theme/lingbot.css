@@ -10,7 +10,7 @@
 .model-guide .mermaid-flow > button svg {
   width: max(100%, 580px);
 }
-.model-guide .mermaid-flow .node rect {
+.model-guide .mermaid-flow .node:not(.request-flow) rect {
   rx: 7px;
   fill: var(--vp-c-bg) !important;
   stroke: var(--vp-c-divider) !important;
@@ -23,8 +23,8 @@
   fill: var(--vp-c-green-soft) !important;
   stroke: var(--vp-c-green-1) !important;
 }
-.model-guide .mermaid-flow svg text,
-.model-guide .mermaid-flow svg tspan {
+.model-guide .mermaid-flow svg text:not(.request-flow *),
+.model-guide .mermaid-flow svg tspan:not(.request-flow *) {
   fill: var(--vp-c-text-1) !important;
   font-family: var(--vp-font-family-base) !important;
 }
@@ -35,4 +35,9 @@
 .model-guide .mermaid-flow foreignObject p {
   line-height: 1.5;
   margin: 0;
+}
+
+/* 按图的实际宽度展示，小屏可点开查看原图。 */
+.model-guide .mermaid-flow > button svg:has(.request-flow) {
+  width: 100%;
 }
