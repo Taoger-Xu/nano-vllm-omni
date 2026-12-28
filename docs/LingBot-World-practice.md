@@ -317,50 +317,67 @@ flowchart TB
     style C fill:#f0eafa,color:#513a78
 ```
 
-**当前进度**　nano 已实现 Offline Replay 的动作解析和 [Transformer 相机调制](#dit)。4.3 和 4.4 中的轨迹计算与射线编码是待接入的设计。
+**实现进度**　nano 已实现动作脚本解析和 [Transformer 相机调制](#dit)。下文用伪代码展示请求与 Pipeline 的接入设计，轨迹计算和射线编码仍待实现。
 
-### 4.1 CameraActionScript · 整个 Request 要执行哪些动作？
+### 4.1 CameraActionScript · 整个 Request 的操作
 
-`CameraActionScript` 按 Chunk 组织动作。解析器把每个动作别名展开为当前 Chunk 内各个 Latent Frame 的按键组合。
+假设用户提供首张图像 `demo.png`，希望生成 33 个 RGB Frame。这里采用 Offline Replay，提前指定每个 Chunk 的动作。
+
+```python
+request = LingBotWorldRequest(
+    image="demo.png",
+    prompt="A forest road in the sunlight",
+    num_frames=33,
+    camera_actions=(
+        "static",
+        "forward",
+        "turn_right",
+    ),
+)
+```
+
+33 个 RGB Frame 对应 9 个 Latent Frame，每 3 个 Latent Frame 组成一个 Chunk。
+
+| Chunk | Latent Frame | Camera Actions |
+|---|---|---|
+| Chunk 0 | 0、1、2 | 保持静止 |
+| Chunk 1 | 3、4、5 | 向前移动 |
+| Chunk 2 | 6、7、8 | 向右旋转 |
+
+解析器把动作别名展开为按键组合。外层 Tuple 按 Chunk 排列，每个元素都是一组 `CameraActionFrames`。
 
 ```python
 CameraActionFrames = tuple[tuple[str, ...], ...]
 CameraActionScript = tuple[CameraActionFrames, ...]
 
-camera_actions = ("static", "forward", "turn_right")
-script = parse_camera_action_script(camera_actions, frames_per_chunk=3)
-
-# Chunk 0、1、2 分别对应静止、前进、右转
-# (
-#     ((), (), ()),
-#     (("w",), ("w",), ("w",)),
-#     (("l",), ("l",), ("l",)),
-# )
+script = parse_camera_action_script(request.camera_actions, frames_per_chunk=3)
 ```
 
-### 4.2 CameraActionFrames · 当前 Chunk 的每个 Latent Frame 按了哪些键？
+解析后的 `script` 如下。
+
+```python
+script = (
+    ((), (), ()),
+    (("w",), ("w",), ("w",)),
+    (("l",), ("l",), ("l",)),
+)
+```
+
+### 4.2 CameraActionFrames · 当前 Chunk 的操作
+
+生成 Chunk 1 时，取出 `script[1]`。其中三个元素依次对应 Latent Frame 3、4、5。
 
 ```mermaid
 flowchart TB
-    S["CameraActionScript<br/>整个 Request"]
-
-    S --> C0["CameraActionFrames<br/>Chunk 0"]
-    S --> C1["CameraActionFrames<br/>Chunk 1"]
-    S --> C2["CameraActionFrames<br/>Chunk 2"]
-
-    C1 --> F3["Latent Frame 3"]
-    C1 --> F4["Latent Frame 4"]
-    C1 --> F5["Latent Frame 5"]
-
-    F3 --> A3["w"]
-    F4 --> A4["w"]
-    F5 --> A5["w"]
+    S["CameraActionScript<br/>整个 Request 的用户操作"]
+    S --> F["CameraActionFrames<br/>当前 Chunk 的用户操作"]
+    F --> T["CameraTrajectory<br/>当前 Chunk 的相机轨迹"]
+    T --> C["Camera Condition<br/>Transformer 的输入"]
 
     style S fill:#e8edfa,color:#24385d
-    style C1 fill:#e4f3ed,color:#205440
-    style F3 fill:#fff1d6,color:#795313
-    style F4 fill:#fff1d6,color:#795313
-    style F5 fill:#fff1d6,color:#795313
+    style F fill:#e4f3ed,color:#205440
+    style T fill:#fff1d6,color:#795313
+    style C fill:#f0eafa,color:#513a78
 ```
 
 ```python
@@ -369,7 +386,17 @@ actions[0]           # ("w",) · Latent Frame 3 的全部按键
 actions[0][0]        # "w" · 第一个按键
 ```
 
-内层 Tuple 表示同时按下的键。`()` 表示静止，`("w", "l")` 表示前进并右转。此时只知道操作，计算位置还需要上一时刻的相机朝向和位置。
+**为什么每个 Latent Frame 还要用一层 Tuple？** 同一时刻可以没有按键，也可以同时按下多个键。例如，把后两次前进改成前进并右转，就可以写成下面这样。
+
+```python
+combined_actions = (
+    ("w",),
+    ("w", "l"),
+    ("w", "l"),
+)
+```
+
+回到原来的三次 W。按键只给出了运动指令。**连续按下三次 W 之后，相机究竟移动到了什么位置？**
 
 <span id="camera-plan"></span>
 
@@ -388,16 +415,35 @@ flowchart LR
     style D fill:#fff1d6,color:#795313
 ```
 
-`CameraTrajectory` 为每个 Latent Frame 配对保存位姿和内参。第 0 组对应 Latent Frame 3，即第一次 W 执行后的相机。
+现在可以把三次操作对应的位置写出来。
+
+```python
+positions = (
+    (0, 0, 0.05),  # Latent Frame 3
+    (0, 0, 0.10),  # Latent Frame 4
+    (0, 0, 0.15),  # Latent Frame 5
+)
+```
+
+只保存位置会丢失转向信息。例如，Chunk 2 在原地右转，三个位置相同，画面却会随相机朝向变化。要确定每个像素看向哪里，还需要镜头的投影参数。
+
+**CameraTrajectory 按 Latent Frame 的时间顺序，逐一保存相机位姿和对应的内参。**
+
+```python
+@dataclass(frozen=True)
+class CameraTrajectory:
+    poses: torch.Tensor       # [3, 4, 4]
+    intrinsics: torch.Tensor  # [3, 4]
+```
 
 ```mermaid
 flowchart TB
     T["CameraTrajectory"]
     T --> P["poses<br/>3 × 4 × 4"]
     T --> I["intrinsics<br/>3 × 4"]
-    P --> P0["Pose 0"]
-    P --> P1["Pose 1"]
-    P --> P2["Pose 2"]
+    P --> P0["Pose 0<br/>Latent Frame 3"]
+    P --> P1["Pose 1<br/>Latent Frame 4"]
+    P --> P2["Pose 2<br/>Latent Frame 5"]
     P0 --> R["Rotation<br/>3 × 3"]
     P0 --> V["Translation<br/>3"]
     I --> FX["fx"]
@@ -409,14 +455,174 @@ flowchart TB
     style I fill:#e4f3ed,color:#205440
 ```
 
-| 字段 | Chunk 1 的第一个 Latent Frame |
-|---|---|
-| `poses[0]` | 4 × 4 的 Camera-to-World 矩阵。左上角 3 × 3 表示朝向，最后一列的前三项是位置，约为 `(0, 0, 0.05)` |
-| `intrinsics[0]` | 控制器在 480 × 832 下使用 `(fx, fy, cx, cy) = (500, 500, 416, 240)`。前两项是焦距，后两项是主点，单位均为像素 |
+#### 为什么 poses 的形状是 `[3, 4, 4]`？
 
-**跨 Chunk 如何衔接？** Chunk 1 结束时，当前请求的 Model State 保存末尾位姿和累计 Pitch。Chunk 2 从 Z ≈ 0.15 处开始右转。计算相对位姿时还需用到上一 Chunk 的末尾位姿，才能保留新 Chunk 第一次操作产生的位移。
+一个 Camera Pose 用一个 4 × 4 的 Camera-to-World（C2W）矩阵表示。它将相机坐标系中的点变换到世界坐标系。
+
+$$
+P =
+\begin{bmatrix}
+r_{00} & r_{01} & r_{02} & t_x\\
+r_{10} & r_{11} & r_{12} & t_y\\
+r_{20} & r_{21} & r_{22} & t_z\\
+0 & 0 & 0 & 1
+\end{bmatrix}
+$$
+
+```mermaid
+flowchart TB
+    P["Camera Pose<br/>4 × 4"]
+
+    P --> R["Rotation<br/>3 × 3"]
+    P --> T["Translation<br/>3 × 1"]
+    P --> H["Homogeneous Row<br/>0 · 0 · 0 · 1"]
+
+    R --> D["相机朝向"]
+    T --> POS["相机位置"]
+
+    style P fill:#e8edfa,color:#24385d
+    style R fill:#e4f3ed,color:#205440
+    style T fill:#fff1d6,color:#795313
+```
+
+左上角的 3 × 3 矩阵记录相机朝向，最后一列的前三项记录相机在世界坐标系中的位置。
+
+```python
+rotation = pose[:3, :3]
+position = pose[:3, 3]
+```
+
+Chunk 1 开始前，相机位于原点且没有旋转，初始位姿是单位矩阵。第一次 W 只改变 Z 坐标。下面的数值取两位小数。
+
+$$
+P_{\text{初始}} =
+\begin{bmatrix}
+1&0&0&0\\
+0&1&0&0\\
+0&0&1&0\\
+0&0&0&1
+\end{bmatrix}
+\quad \xrightarrow{W} \quad
+P_{3} =
+\begin{bmatrix}
+1&0&0&0\\
+0&1&0&0\\
+0&0&1&0.05\\
+0&0&0&1
+\end{bmatrix}
+$$
+
+再按两次 W，同一个矩阵元素依次变为 0.10 和 0.15。把三次操作**之后**的位姿按时间堆叠，得到当前 Chunk 的 `poses`。
+
+```python
+poses = torch.stack([pose_3, pose_4, pose_5])  # [3, 4, 4]
+poses[:, 2, 3]  # Z ≈ [0.05, 0.10, 0.15]
+```
+
+#### 为什么 intrinsics 的形状是 `[3, 4]`？
+
+即使位置和朝向完全相同，广角镜头和长焦镜头拍到的森林范围也不同。相机内参描述三维空间中的点如何投影到图像平面。
+
+$$
+K =
+\begin{bmatrix}
+f_x & 0 & c_x\\
+0 & f_y & c_y\\
+0 & 0 & 1
+\end{bmatrix}
+$$
+
+| 参数 | 含义 |
+|---|---|
+| `fx` | 水平方向焦距，以像素为单位 |
+| `fy` | 垂直方向焦距，以像素为单位 |
+| `cx` | 主点的水平坐标 |
+| `cy` | 主点的垂直坐标 |
+
+```mermaid
+flowchart TB
+    I["Camera Intrinsics"]
+
+    I --> F["Focal Length<br/>焦距"]
+    I --> P["Principal Point<br/>主点"]
+
+    F --> FX["fx"]
+    F --> FY["fy"]
+
+    P --> CX["cx"]
+    P --> CY["cy"]
+
+    FX --> FOV["影响视野范围"]
+    FY --> FOV
+
+    CX --> CENTER["确定光轴在图像平面上的位置"]
+    CY --> CENTER
+
+    style I fill:#e8edfa,color:#24385d
+    style F fill:#e4f3ed,color:#205440
+    style P fill:#fff1d6,color:#795313
+```
+
+在这个针孔相机模型中，每个 Latent Frame 只需保存 `[fx, fy, cx, cy]`。以 480 × 832 的图像为例，控制器使用 500 像素的焦距，主点位于图像中心 `(832 / 2, 480 / 2)`。
+
+```python
+intrinsics = torch.tensor([500., 500., 416., 240.]).repeat(3, 1)
+```
+
+三次 W 改变了位姿，镜头参数保持不变。因此三行内参相同。
+
+```python
+tensor([
+    [500., 500., 416., 240.],
+    [500., 500., 416., 240.],
+    [500., 500., 416., 240.],
+])
+```
+
+同一索引下的两个字段共同描述一台相机。例如，`poses[0]` 和 `intrinsics[0]` 都属于 Latent Frame 3。
 
 ### 4.4 Camera Condition · Transformer 如何感知前进？
+
+把前面的数据结构串起来，计算 Chunk 1 的轨迹还需要 Chunk 0 的末尾位姿。
+
+```mermaid
+flowchart TB
+    REQ["LingBotWorldRequest"]
+
+    REQ --> RAW["camera_actions<br/>static · forward · turn_right"]
+
+    RAW --> PARSE["parse_camera_action_script()"]
+
+    PARSE --> SCRIPT["CameraActionScript<br/>整个 Request"]
+
+    SCRIPT --> C0["Chunk 0"]
+    SCRIPT --> C1["Chunk 1<br/>CameraActionFrames"]
+    SCRIPT --> C2["Chunk 2"]
+
+    C1 --> ACTION["w · w · w"]
+
+    ACTION --> INT["integrate_camera_actions()"]
+
+    PREV["上一 Chunk 的 Camera Pose"] --> INT
+    PARAM["Camera Parameters"] --> INT
+
+    INT --> TRAJ["CameraTrajectory"]
+
+    TRAJ --> POSE["poses<br/>3 × 4 × 4"]
+    TRAJ --> INTR["intrinsics<br/>3 × 4"]
+
+    POSE --> REL["Relative Pose"]
+    PREV --> REL
+    REL --> RAY["Plücker Embedding"]
+    INTR --> RAY
+
+    RAY --> COND["Camera Condition<br/>1 × 384 × 3 × 60 × 104"]
+
+    style SCRIPT fill:#e8edfa,color:#24385d
+    style C1 fill:#e4f3ed,color:#205440
+    style TRAJ fill:#fff1d6,color:#795313
+    style COND fill:#f0eafa,color:#513a78
+```
 
 内参决定每个像素对应的射线方向，相对位姿把射线变换到相应的坐标系。[上游射线编码](https://github.com/vllm-project/vllm-omni/blob/main/vllm_omni/diffusion/models/lingbot_world/camera.py) 为每条射线保存 3 个原点分量和 3 个单位方向分量。
 
@@ -439,6 +645,90 @@ flowchart TB
 同一 Chunk 的四次 Probe 和一次 Clean Forward 复用同一份 Camera Condition。下图展示预期的前进效果，路边近处的树逐渐变大并向画面两侧移动。
 
 [![从 W 键到相机前进，展示三个 Latent Frame 的位姿、射线编码和森林道路视角变化](/lingbot-camera-forward.svg)](/lingbot-camera-forward.svg)
+
+### 4.5 CameraTrajectory 与 Model State · 哪些数据需要跨 Chunk 保存？
+
+Chunk 2 从 Z ≈ 0.15 处开始右转。为了保持运动连续，每个请求需要保存上一 Chunk 的末尾位姿和累计 Pitch。完整轨迹只在构造当前 Chunk 的 Camera Condition 时使用。
+
+```mermaid
+flowchart TB
+    subgraph Persistent["Request 生命周期"]
+        S["LingBotWorldModelState"]
+        S --> A["CameraActionScript"]
+        S --> P["camera_pose"]
+        S --> PI["camera_pitch"]
+    end
+
+    subgraph Temporary["当前 Chunk 的临时计算"]
+        F["CameraActionFrames"]
+        T["CameraTrajectory"]
+        R["Plücker Embedding"]
+
+        F --> T --> R
+    end
+
+    A --> F
+    P --> T
+    PI --> T
+
+    T -.->|"保存末尾 Pose"| P
+    P -->|"上一 Chunk 的末尾位姿"| R
+
+    R --> C["camera_condition"]
+
+    C --> D["4 次 Probe"]
+    C --> W["Clean Forward"]
+
+    style S fill:#e8edfa,color:#24385d
+    style T fill:#fff1d6,color:#795313
+    style C fill:#f0eafa,color:#513a78
+```
+
+下面的接入伪代码中，先用旧位姿计算相对运动，再保存新位姿。这样才能保留当前 Chunk 第一次按键产生的位移。
+
+```python
+# Request 级别
+state.camera_action_script = parse_camera_action_script(
+    request.camera_actions,
+    frames_per_chunk=3,
+)
+
+# Chunk 级别
+state.camera_pose = torch.eye(4, dtype=torch.float64)
+state.camera_pitch = 0.0
+for chunk_idx in range(num_chunks):
+
+    actions = state.camera_action_script[chunk_idx]
+
+    trajectory, pitch = integrate_camera_actions(
+        actions=actions,
+        initial_pose=state.camera_pose,
+        initial_pitch=state.camera_pitch,
+    )
+
+    camera_condition = build_camera_condition(
+        trajectory,
+        previous_pose=state.camera_pose,
+    )
+
+    state.camera_pose = trajectory.poses[-1]
+    state.camera_pitch = pitch
+
+    state.start_chunk(
+        latents=sample_noise(),
+        camera_condition=camera_condition,
+    )
+    run_chunk(state)  # 四次 Probe 和一次 Clean Forward
+```
+
+| 数据结构 | 生命周期 | 用途 |
+|---|---|---|
+| `CameraActionScript` | Request | 保存完整动作脚本 |
+| `CameraActionFrames` | 当前 Chunk | 提供当前动作 |
+| `CameraTrajectory` | 当前 Chunk 的预处理阶段 | 计算相机几何信息 |
+| `camera_pose` | Request | 保持跨 Chunk 的位置与朝向连续 |
+| `camera_pitch` | Request | 保存累计俯仰角 |
+| `camera_condition` | 当前 Chunk | 供四次 Probe 和一次 Clean Forward 复用 |
 
 ## 05 · DMD：四次 Probe，一次 Commit {#dmd}
 
