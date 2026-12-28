@@ -59,7 +59,7 @@ export default defineConfig({
     nav: [
       { text: '首页', link: '/' },
       { text: '模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
-      { text: '架构设计', link: '/architecture' },
+      { text: 'User Interface', link: '/architecture' },
       { text: '模型实战', items: modelGuides },
       { text: '路线图', link: '/roadmap' },
     ],
@@ -71,7 +71,7 @@ export default defineConfig({
         items: [
           { text: '六类模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
           { text: '一套 Stage 抽象如何支持六类模型', link: '/review' },
-          { text: '核心系统架构设计', link: '/architecture' },
+          { text: 'User Interface · 用户接口', link: '/architecture' },
           { text: '核心接口契约（Interfaces）', link: '/interfaces' },
         ],
       },
