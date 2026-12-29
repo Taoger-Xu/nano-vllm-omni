@@ -51,7 +51,7 @@ class AsyncOmni(Generic[Req, Res]):
         await self.shutdown()
 
     async def abort(self, req_id: str) -> None:
-        """请求取消并等待终态。已结束或不存在的请求无需处理。"""
+        """请求取消并等待后台释放 ID。已结束或不存在的请求无需处理。"""
         await self._engine.abort_and_wait(req_id)
 
     @asynccontextmanager
@@ -62,8 +62,7 @@ class AsyncOmni(Generic[Req, Res]):
             yield client
         finally:
             # 旧流可能仍在读取缓冲，此时同名新请求已经准入。
-            if client.status is None:
-                await self.abort(client.req_id)
+            await self._engine.abort_and_wait(client.req_id, expected=client)
 
     async def generate(self, request: Req, req_id: str | None = None) -> Res:
         """等待当前请求完成，将原始事件按交付顺序交给模型聚合。"""

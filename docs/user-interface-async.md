@@ -89,7 +89,7 @@ await omni.abort("tour-a")
 | `abort("tour-a")` | A 的请求 | 停止后续调度、释放该请求状态、唤醒等待者，B 继续运行 |
 | `await omni.shutdown()` 或退出 `async with` | 整个异步入口 | 停止接收新请求，处理未完成请求，等待后台任务退出 |
 
-省略 `req_id` 时入口会生成唯一 ID。显式 ID 在请求存活期间必须唯一。`await omni.abort(req_id)` 等待终态通知，取消生效后消费者收到 `asyncio.CancelledError`。当前计算步可能先执行完毕，已完成的请求保留结果。
+省略 `req_id` 时入口会生成唯一 ID。显式 ID 在请求存活期间必须唯一。`await omni.abort(req_id)` 等待后台释放该请求的 ID 和并发名额。多个调用方可以同时等待同一条请求，取消其中一个等待任务不会中断其他等待。取消生效后消费者收到 `asyncio.CancelledError`。当前计算步可能先执行完毕，已完成的请求保留结果。
 
 ## 5. 只读第一块时，如何提前关闭流？
 
@@ -105,6 +105,6 @@ async with AsyncOmni(pipeline) as omni:
                 break
 ```
 
-也可以显式调用 `await omni.start()`，并在 `finally` 中执行 `await omni.shutdown()`。关闭后需要创建新实例。默认允许 256 个在途请求，每条请求最多缓冲 64 个数据事件，分别由 `max_requests` 和 `max_outputs` 控制。超过容量会抛出 `asyncio.QueueFull`。
+也可以显式调用 `await omni.start()`，并在 `finally` 中执行 `await omni.shutdown()`。关闭后需要创建新实例。默认允许 256 个在途请求，每条请求最多缓冲 64 个数据事件，分别由 `max_requests` 和 `max_outputs` 控制。达到在途请求上限时，新请求会立即收到 `asyncio.QueueFull`。如果单条流的消费者读取过慢，输出队列溢出时只取消这条请求。消费者可以读完已缓冲的事件，随后收到 `asyncio.QueueFull`。此时可以复用原 ID。
 
 同步和异步入口都要调用同一套模型转换逻辑。继续阅读 [第 4 篇 · Pipeline 契约与内部实现](./architecture#protocol)。

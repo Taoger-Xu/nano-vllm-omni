@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import Future, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -55,6 +55,15 @@ class Shutdown:
 EngineCommand = SubmitRequest[Req] | AbortRequest | Shutdown
 
 
+@dataclass(slots=True)
+class _InFlight:
+    """消费者可能先因溢出退出，后台确认结束后才释放 ID 和容量。"""
+
+    client: ClientRequestState
+    cancelled: Event = field(default_factory=Event)
+    released: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class EngineLoop(Generic[Req, Res]):
     """在同一个事件循环内启动、提交和关闭。提交后的输入在收到终态前不可修改。"""
 
@@ -74,7 +83,7 @@ class EngineLoop(Generic[Req, Res]):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready: asyncio.Future[None]
         self._clients: dict[str, ClientRequestState] = {}
-        self._cancel_flags: dict[str, Event] = {}
+        self._inflight: dict[str, _InFlight] = {}
         self._failure: Exception | None = None
 
     @property
@@ -119,31 +128,33 @@ class EngineLoop(Generic[Req, Res]):
         if not self.is_running:
             raise RuntimeError("引擎未运行") from self._failure
         self._check_loop()
-        if req_id in self._cancel_flags:
+        if req_id in self._inflight:
             raise ValueError(f"请求 ID 正在使用: {req_id}")
-        if len(self._cancel_flags) >= self._max_requests:
+        if len(self._inflight) >= self._max_requests:
             raise asyncio.QueueFull("引擎请求数已达上限")
         client = ClientRequestState(req_id, max_outputs=self._max_outputs)
         self._clients[req_id] = client
-        self._cancel_flags[req_id] = Event()
-        self._commands.put(SubmitRequest(req_id, request, self._cancel_flags[req_id]))
+        self._inflight[req_id] = _InFlight(client)
+        self._commands.put(SubmitRequest(req_id, request, self._inflight[req_id].cancelled))
         return client
 
     def abort(self, req_id: str) -> None:
         """提交取消命令，由消费者的终态确认取消结果。"""
         self._check_loop()
-        flag = self._cancel_flags.get(req_id)
-        if self.is_running and flag is not None and not flag.is_set():
-            flag.set()
+        entry = self._inflight.get(req_id)
+        if self.is_running and entry is not None and not entry.cancelled.is_set():
+            entry.cancelled.set()
             self._commands.put(AbortRequest(req_id))
 
-    async def abort_and_wait(self, req_id: str) -> None:
+    async def abort_and_wait(
+        self, req_id: str, *, expected: ClientRequestState | None = None,
+    ) -> None:
         """等待调用时对应的请求结束，避免轮询或误等复用相同 ID 的后续请求。"""
         self._check_loop()
-        client = self._clients.get(req_id)
-        if client is not None:
+        entry = self._inflight.get(req_id)
+        if entry is not None and (expected is None or entry.client is expected):
             self.abort(req_id)
-            await client.wait_terminal()
+            await entry.released.wait()
 
     async def shutdown(self) -> None:
         """停止接入并唤醒后台线程。等待期间应用循环仍可处理最后的分发回调。"""
@@ -181,7 +192,9 @@ class EngineLoop(Generic[Req, Res]):
         for client in self._clients.values():
             client.push(OutputMessage(client.req_id, status=status, error=error))
         self._clients.clear()
-        self._cancel_flags.clear()
+        for entry in self._inflight.values():
+            entry.released.set()
+        self._inflight.clear()
         while not self._commands.empty():
             self._commands.get_nowait()
 
@@ -194,7 +207,9 @@ class EngineLoop(Generic[Req, Res]):
             overflow = dispatch_messages(self._clients, messages)
             for msg in messages:
                 if msg.is_terminal:
-                    self._cancel_flags.pop(msg.req_id, None)
+                    entry = self._inflight.pop(msg.req_id, None)
+                    if entry is not None:
+                        entry.released.set()
             for req_id in overflow:
                 self.abort(req_id)
         except Exception as error:

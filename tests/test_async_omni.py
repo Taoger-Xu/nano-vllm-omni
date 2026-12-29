@@ -257,3 +257,67 @@ def test_slow_stream_and_capacity_limits():
                 await collect(stream)
 
     run(scenario())
+
+
+def test_abort_waits_for_overflow_cleanup(monkeypatch):
+    """消费者先收到溢出通知，后台释放请求后才允许取消等待者返回。"""
+    async def scenario():
+        pipe = BytePipeline()
+        entered, resume = Event(), Event()
+        abort = pipe.stage.abort
+
+        def blocked_abort(req_id):
+            entered.set()
+            assert resume.wait(2)
+            abort(req_id)
+
+        monkeypatch.setattr(pipe.stage, "abort", blocked_abort)
+        async with AsyncOmni(pipe, max_outputs=1, max_requests=1) as omni:
+            stream = omni.stream("abcdef!", "slow")
+            await anext(stream)
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                stops = [asyncio.create_task(omni.abort("slow")) for _ in range(3)]
+                await asyncio.sleep(0)
+                assert all(not task.done() for task in stops)
+                stops[0].cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await stops[0]
+            finally:
+                resume.set()
+            await asyncio.gather(*stops[1:])
+            assert pipe.stage.aborted == ["slow"]
+            assert await omni.generate("x", "slow") == ("slow", "x")
+            with pytest.raises(asyncio.QueueFull):
+                await collect(stream)
+
+    run(scenario())
+
+
+def test_mixed_requests_recover_capacity(monkeypatch):
+    async def scenario():
+        pipe = BytePipeline()
+        build = pipe.build_result
+
+        def aggregate(outputs):
+            if outputs.req_id == "bad-result":
+                raise ValueError("聚合失败")
+            return build(outputs)
+
+        monkeypatch.setattr(pipe, "build_result", aggregate)
+        async with AsyncOmni(pipe, max_requests=8, commands_per_step=1) as omni:
+            for _ in range(5):
+                tasks = [asyncio.create_task(omni.generate("!", str(i))) for i in range(4)]
+                await asyncio.sleep(0)
+                tasks[0].cancel()
+                results = await asyncio.gather(
+                    *tasks, omni.generate("错误", "bad-input"), omni.generate("a", "bad-result"),
+                    collect(omni.stream("杭州", "stream")), omni.generate("北京", "ok"),
+                    *(omni.abort(str(i)) for i in range(1, 4)), return_exceptions=True,
+                )
+                assert all(isinstance(r, asyncio.CancelledError) for r in results[:4])
+                assert [str(r) for r in results[4:6]] == ["输入错误", "聚合失败"]
+                assert results[6:] == ["杭州", ("ok", "北京"), None, None, None]
+        assert not pipe.orchestrator.has_pending()
+
+    run(scenario())
