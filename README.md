@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">nano-vllm-omni</h1>
 <p align="center"><b>从零读懂全模态推理框架</b></p>
-<p align="center">从一次 Python 调用出发，追踪文字、音频和视频如何通过多阶段推理生成。</p>
+<p align="center">nano-vllm-omni 是一个保留 vLLM-Omni 核心架构抽象，面向多模态、多阶段、异步调度与双卡并行设计的极简 Agent-Native 全模态推理框架。</p>
 <p align="center">
   <a href="https://taoger-xu.github.io/nano-vllm-omni/">在线阅读</a> ·
   <a href="#cpu">CPU 实验</a> ·

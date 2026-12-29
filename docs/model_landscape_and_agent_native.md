@@ -4,7 +4,9 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 # nano-vllm-omni 六类模型全景与 Agent-Native 架构
 
-**nano-vllm-omni** 保留 vLLM-Omni 的多阶段编排、阶段间传输和输入转换等核心抽象。当前可以在单卡上运行 Qwen2.5-Omni-3B。接下来要让多个请求独立进入和退出流水线，并让不同阶段在单机两张 GPU 上重叠执行。
+**nano-vllm-omni 是一个保留 vLLM-Omni 核心架构抽象，面向多模态、多阶段、异步调度与双卡并行设计的极简 Agent-Native 全模态推理框架。**
+
+当前可以在单卡上运行 Qwen2.5-Omni-3B。接下来要让多个请求独立进入和退出流水线，并让不同阶段在单机两张 GPU 上重叠执行。
 
 ## 一次请求为什么需要多个阶段？
 

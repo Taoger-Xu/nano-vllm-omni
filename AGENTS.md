@@ -4,8 +4,10 @@
 
 ## 项目定位
 
-`nano-vllm-omni` 是一个面向单卡（RTX 5090 / Colab L4 / A100）的极简、可读、**Agent-Native** 全模态推理引擎：
-- **核心抽象 100% 对齐 `vLLM-Omni`**：`Orchestrator` + `ARStage` / `DiffusionStage` / `GenerationStage` + `Connector` + `StageInputProcessor` + `StagePayload`。
+**nano-vllm-omni 是一个保留 vLLM-Omni 核心架构抽象，面向多模态、多阶段、异步调度与双卡并行设计的极简 Agent-Native 全模态推理框架。**
+
+- 当前支持单卡同步推理（RTX 5090 / Colab L4 / A100）。异步调度与单机双卡阶段并行是后续目标。
+- 核心架构按职责对齐上游。用 `Orchestrator` 编排 `ARStage`、`DiffusionStage` 和 `GenStage`，通过 `BaseStageInputProcessor` 转换数据，通过 `BaseConnector` 传输 `StagePayload`。
 - **代码风格**：全仓保持紧凑（~3K–7K 行纯 Python）、零隐式注册表魔法、**所有 docstring 与注释必须使用中文**。
 
 ## 模型接入文档

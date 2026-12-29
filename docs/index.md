@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "nano-vllm-omni"
   text: "极简全模态推理框架"
-  tagline: "保留 vLLM-Omni 的多阶段推理抽象。从单卡真权重推理起步，面向异步调度与单机双卡并行。"
+  tagline: "nano-vllm-omni 是一个保留 vLLM-Omni 核心架构抽象，面向多模态、多阶段、异步调度与双卡并行设计的极简 Agent-Native 全模态推理框架。"
   image:
     src: /logo.svg
     alt: nano-vllm-omni logo
