@@ -7,27 +7,72 @@ description: 用 Qwen2.5-Omni 生成一段杭州语音导览，从第一次调�
 
 用户接口设计 · 第 1 篇
 
-用户输入“介绍一下杭州”，应用要在屏幕上显示回答，同时播放语音。第一次写这个程序，你需要知道四件事：加载哪个模型、传什么输入、怎样开始推理、从哪里拿到文字和声音。
+## 1. 如何设计一个符合用户使用习惯的推理接口？
 
-## 1. 最短的调用能表达什么？
-
-先写出期望的使用方式。读下面几行代码，看看哪些参数在第二次提问时还会用到。
+假设你第一次使用 `nano-vllm-omni`，希望运行一个 Qwen2.5-Omni 模型。下面用开发版的同步入口生成一段杭州语音导览。
 
 ```python
 from nano_vllm_omni import Omni
+from nano_vllm_omni.models.qwen2_5_omni import (
+    Qwen25OmniPipeline,
+    Qwen25OmniRequest,
+)
 
-omni = Omni(model="Qwen/Qwen2.5-Omni-3B")
-result = omni.generate(prompt="介绍一下杭州", speaker="Chelsie")
+# 加载模型并创建推理入口
+pipeline = Qwen25OmniPipeline.from_pretrained(
+    "Qwen/Qwen2.5-Omni-3B",
+    device="cuda:0",
+    async_chunk=True,
+)
+omni = Omni(pipeline)
 
+# 构造输入
+request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
+
+# 执行推理
+result = omni.generate(request)
+
+# 获取文字、音频波形和采样率
 print(result.text)
 print(result.audio, result.sample_rate)
 ```
 
-::: info 接口草图
-这段简写表达用户意图，当前 `Omni` 构造函数接收 `pipeline`，`generate()` 接收一个请求对象。运行时请使用下一节的显式写法。
-:::
+这段程序只加载一次模型。下次要介绍苏州，复用 `omni`，换一条请求即可。沿着这段代码看，用户最关心四个问题。
 
-下一位游客想听苏州，只需要换提示词。模型和权重可以留在显存里。若游客改用另一种音色，变化的也是本次输入。由此得到第一条边界：**加载一次模型，每次提问创建一条请求。**
+| 用户的问题 | 核心抽象 | 示例中的操作 |
+|---|---|---|
+| 如何加载模型？ | Pipeline | `Qwen25OmniPipeline.from_pretrained()` 加载权重并装配推理阶段 |
+| 如何构造输入？ | Request | `Qwen25OmniRequest` 指定提示词和音色 |
+| 如何执行推理？ | Omni / AsyncOmni | 调用 `omni.generate(request)` 等待完整回答 |
+| 如何获取结果？ | Output / Result | 从 `Qwen25OmniResult` 读取文字和语音，或用 `stream()` 逐个读取 `OmniOutput` |
+
+### 换一个模型，哪些接口还能复用？
+
+```mermaid
+flowchart TB
+    A["User Interface"]
+    A --> B["Model-Specific Interface"]
+    A --> C["Model-Agnostic Interface"]
+    B --> D["Pipeline"]
+    B --> E["Request"]
+    B --> F["Result"]
+    C --> G["Omni"]
+    C --> H["AsyncOmni"]
+    C --> I["OmniOutput"]
+    D --> D1["模型加载与装配"]
+    E --> E1["模型专属输入"]
+    F --> F1["模型专属结果"]
+    G --> G1["同步推理"]
+    H --> H1["异步推理"]
+    I --> I1["统一增量输出"]
+    style A fill:#e8edfa,color:#24385d
+    style B fill:#fff1d6,color:#795313
+    style C fill:#e4f3ed,color:#205440
+```
+
+如果把语音导览换成西湖日出视频，左侧的具体类型随模型变化。加载视频模型时要装配不同的阶段，输入从音色换成帧数等视频参数，输出从波形和采样率换成视频帧和帧率。
+
+右侧的调用方式可以复用。应用仍然用 `generate(request)` 获取完整结果，或用 `stream(request)` 读取增量事件。图中的 `AsyncOmni` 是规划中的异步入口。
 
 ## 2. 用户如何使用 nano-omni？
 
@@ -38,39 +83,18 @@ print(result.audio, result.sample_rate)
 
 ### 2.1 同步单请求推理
 
-以下示例对应包含 `nano_vllm_omni/entrypoints/omni.py` 的开发版。准备好 GPU 环境与 Qwen2.5-Omni-3B 权重，替换本地目录后，在仓库根目录运行。环境准备见 [Qwen 接入实战](./Qwen2.5-Omni-3B-practice)。
+第一节的 `omni.generate(request)` 已完成一次推理。下文复用同一个入口，使用时需要包含 `nano_vllm_omni/entrypoints/omni.py` 的开发版。准备好本地权重后，可将第一节的模型名称替换为权重目录。环境准备见 [Qwen 接入实战](./Qwen2.5-Omni-3B-practice)。
 
 ```python
-from nano_vllm_omni import Omni
-from nano_vllm_omni.models.qwen2_5_omni import (
-    Qwen25OmniPipeline,
-    Qwen25OmniRequest,
-)
-
-# 加载一次，后续请求复用这条流水线
-pipeline = Qwen25OmniPipeline.from_pretrained(
-    "/models/Qwen2.5-Omni-3B",
-    device="cuda:0",
-    async_chunk=True,
-)
-omni = Omni(pipeline)
-
-# 每位游客有自己的问题和音色
-request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
-result = omni.generate(request)
-
-# 文本可直接显示，波形和采样率一起交给播放器
-print(result.text)
-print(result.audio.shape, result.sample_rate)
 print(f"语音时长 {result.audio.numel() / result.sample_rate:.2f} 秒")
 ```
 
 `result.audio` 是单声道波形。假设得到 48,000 个采样点，采样率为 24,000 Hz，这段语音就有 2 秒。打印张量只会显示数值。要试听，可以让仓库示例直接保存 WAV 文件。
 
 ```bash
-PYTHONPATH=. python examples/run_qwen25_omni.py \\
-  --model-path /models/Qwen2.5-Omni-3B \\
-  --prompt "介绍一下杭州" --speaker Chelsie \\
+PYTHONPATH=. python examples/run_qwen25_omni.py \
+  --model-path /models/Qwen2.5-Omni-3B \
+  --prompt "介绍一下杭州" --speaker Chelsie \
   --async-chunk --output-wav hangzhou.wav
 ```
 
