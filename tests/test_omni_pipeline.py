@@ -94,3 +94,26 @@ def test_failed_batch_releases_submitted_requests(monkeypatch) -> None:
         omni.generate_batch(["杭州", "错误"])
     assert not omni.orchestrator.has_pending()
     assert omni.generate("苏州") == "苏州"
+
+
+def test_batch_keeps_empty_and_out_of_order_results(monkeypatch) -> None:
+    """首条请求没有输出，后两条逆序完成，仍按输入顺序聚合。"""
+    omni = Omni(EchoPipeline())
+    events = [
+        OmniOutput("req-3", "text", token_ids=[67]),
+        OmniOutput("req-2", "text", token_ids=[66]),
+    ]
+    monkeypatch.setattr(omni.orchestrator, "submit", lambda payload: payload.req_id)
+    monkeypatch.setattr(omni.orchestrator, "run_until_complete", lambda: iter(events))
+    assert omni.generate_batch(["", "B", "C"]) == ["", "B", "C"]
+
+
+def test_stream_does_not_allocate_result_buffers(monkeypatch) -> None:
+    """流式路径无需为完整结果创建输出容器。"""
+    from nano_vllm_omni.entrypoints import omni as entrypoint
+
+    def unexpected_buffer(req_id):
+        pytest.fail(f"流式请求 {req_id} 创建了聚合容器")
+
+    monkeypatch.setattr(entrypoint, "OmniRequestOutputs", unexpected_buffer)
+    assert list(Omni(EchoPipeline()).stream("杭"))[0].token_ids == [ord("杭")]
