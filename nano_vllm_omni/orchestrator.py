@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import time
 from typing import Any
 
@@ -17,6 +17,7 @@ from nano_vllm_omni.payload import (
     StagePayload,
 )
 from nano_vllm_omni.processor import BaseStageInputProcessor, PassthroughProcessor
+from nano_vllm_omni.request import OrchestratorRequestState, RequestStatus
 from nano_vllm_omni.stages.base import BaseStage
 
 
@@ -77,9 +78,10 @@ class Orchestrator:
             for dst_id in dst_ids:
                 self.processors.setdefault((src_id, dst_id), PassthroughProcessor(dst_id))
 
-        # 仅跟踪 Connector 投递的下游 Request，入口 Stage 由 submit 直接准入。
-        self._active_req_stages: set[tuple[str, int]] = set()
-        self._aborted_reqs: set[str] = set()
+        # 当前固定流水线的所有阶段都必须执行，用户可见的输出阶段只是其中一部分。
+        self._required_stage_ids = frozenset(stages)
+        self._final_output_stage_ids = frozenset(s.stage_id for s in pipeline_config.stages if s.final_output)
+        self._requests: dict[str, OrchestratorRequestState] = {}
         self.stage_traces: dict[int, StageTrace] = {
             s.stage_id: StageTrace(stage_id=s.stage_id, model_stage=s.model_stage)
             for s in pipeline_config.stages
@@ -99,38 +101,49 @@ class Orchestrator:
             for sid in sorted(self.stage_traces.keys())
         }
 
+    def get_request_state(self, req_id: str) -> OrchestratorRequestState | None:
+        """返回活跃请求的实时状态。终态后移出索引，已获取的引用仍保留最终状态。"""
+        return self._requests.get(req_id)
+
     def submit(self, payload: StagePayload) -> str:
-        """向所有入口 Stage（input_sources == ()）提交用户请求，返回 req_id。"""
+        """向所有入口提交同一请求，部分准入失败时回滚本次提交。"""
         if not self._entry_stage_ids:
             raise RuntimeError("PipelineConfig has no entry stage (input_sources == ())")
-        self._aborted_reqs.discard(payload.req_id)
-        for entry_id in self._entry_stage_ids:
-            entry_payload = StagePayload(
-                req_id=payload.req_id,
-                stage_id=entry_id,
-                chunk_idx=payload.chunk_idx,
-                is_finished=payload.is_finished,
-                token_ids=list(payload.token_ids),
-                tensors=dict(payload.tensors),
-                multi_modal_data=payload.multi_modal_data,
-                metadata=dict(payload.metadata),
-            )
-            self.stages[entry_id].add_request(entry_payload)
-        return payload.req_id
+        req_id = payload.req_id
+        if req_id in self._requests:
+            raise ValueError(f"重复提交正在进行的请求: {req_id}")
+        state = OrchestratorRequestState(req_id, self._required_stage_ids, self._final_output_stage_ids)
+        self._requests[req_id] = state
+        try:
+            for entry_id in self._entry_stage_ids:
+                entry_payload = replace(
+                    payload, stage_id=entry_id, token_ids=list(payload.token_ids),
+                    tensors=dict(payload.tensors), metadata=dict(payload.metadata),
+                )
+                self.stages[entry_id].add_request(entry_payload)
+                state.active_stage_ids.add(entry_id)
+        except Exception:
+            self._stop(state, RequestStatus.FAILED)
+            raise
+        state.status = RequestStatus.RUNNING
+        return req_id
 
     def _deliver_incoming(self, stage_id: int) -> None:
         stage_cfg = self.pipeline_config.get_stage(stage_id)
         stage = self.stages[stage_id]
         for src_id in stage_cfg.input_sources:
             for payload in self.connector.get_all(src_id, stage_id):
-                if payload.req_id in self._aborted_reqs:
+                state = self._requests.get(payload.req_id)
+                if state is None:
                     continue
-                key = (payload.req_id, stage_id)
-                if key not in self._active_req_stages:
-                    stage.add_request(payload)
-                    self._active_req_stages.add(key)
-                else:
+                state.pending_transfers -= 1
+                if stage_id in state.finished_stage_ids:
+                    continue
+                if stage_id in state.active_stage_ids:
                     stage.update_request(payload)
+                else:
+                    stage.add_request(payload)
+                    state.active_stage_ids.add(stage_id)
 
     def _to_omni_output(self, stage_output: StageOutput) -> OmniOutput:
         stage_cfg = self.pipeline_config.get_stage(stage_output.stage_id)
@@ -157,7 +170,36 @@ class Orchestrator:
     def step(self) -> list[OmniOutput]:
         """执行一轮下游优先调度，返回本轮收集到的所有最终多模态输出。"""
         emitted: list[OmniOutput] = []
+        try:
+            self._step_stages(emitted)
+            # 先验证本轮，再提交终态，避免异常时丢失已标记完成的请求输出。
+            completed = []
+            for state in self._requests.values():
+                if state.can_finish:
+                    completed.append(state)
+                elif not state.active_stage_ids and not state.pending_transfers:
+                    missing = state.required_stage_ids - state.finished_stage_ids
+                    raise RuntimeError(f"请求 {state.req_id} 缺少必要阶段的输入: {missing}")
+            if len(completed) < len(self._requests) and not self.has_pending():
+                raise RuntimeError("流水线已空闲，仍有请求缺少阶段结束信号")
+            for state in completed:
+                state.status = RequestStatus.FINISHED
+                del self._requests[state.req_id]
+            return emitted
+        except Exception:
+            # 已产生但未返回的事件不能丢失后继续执行，无法归因的共享计算错误也按整批处理。
+            failed_ids = set()
+            for stage in self.stages.values():
+                if stage.failed_req_id in self._requests:
+                    failed_ids.add(stage.failed_req_id)
+                stage.failed_req_id = None
+            if not failed_ids or emitted:
+                failed_ids = set(self._requests)
+            for req_id in failed_ids:
+                self._stop(self._requests[req_id], RequestStatus.FAILED)
+            raise
 
+    def _step_stages(self, emitted: list[OmniOutput]) -> None:
         for stage_id in self._stage_order_downstream_first:
             self._deliver_incoming(stage_id)
             stage = self.stages[stage_id]
@@ -173,27 +215,35 @@ class Orchestrator:
             trace.output_count += len(outputs)
             trace.total_time_s += dt
             for stage_output in outputs:
-                if stage_output.req_id in self._aborted_reqs:
+                state = self._requests.get(stage_output.req_id)
+                if state is None or stage_id in state.finished_stage_ids:
                     continue
 
                 if stage_cfg.final_output:
                     emitted.append(self._to_omni_output(stage_output))
 
                 for dst_id in self._downstream[stage_id]:
+                    # 下游可能先命中生成长度上限，后续条件不能重新启动已结束的阶段。
+                    if dst_id in state.finished_stage_ids:
+                        if stage_output.finished:
+                            self.processors[(stage_id, dst_id)].cleanup(state.req_id)
+                        continue
                     proc = self.processors[(stage_id, dst_id)]
                     next_payloads = proc.process(
                         stage_output,
                         async_chunk=self.pipeline_config.async_chunk,
                     )
                     for next_payload in next_payloads:
+                        if next_payload.req_id != state.req_id:
+                            raise ValueError("阶段间转换必须保留请求 ID")
                         self.connector.put(stage_id, dst_id, next_payload)
+                        state.pending_transfers += 1
                     if stage_output.finished:
                         proc.cleanup(stage_output.req_id)
 
                 if stage_output.finished:
-                    self._active_req_stages.discard((stage_output.req_id, stage_id))
-
-        return emitted
+                    state.active_stage_ids.discard(stage_id)
+                    state.finished_stage_ids.add(stage_id)
 
     def has_pending(self) -> bool:
         return self.connector.has_pending() or any(
@@ -208,12 +258,19 @@ class Orchestrator:
 
     def abort(self, req_id: str) -> None:
         """向所有 Stage、Connector 和 Processor 广播取消该请求。"""
-        self._aborted_reqs.add(req_id)
+        state = self._requests.get(req_id)
+        if state is not None:
+            self._stop(state, RequestStatus.ABORTED)
+
+    def _stop(self, state: OrchestratorRequestState, status: RequestStatus) -> None:
+        """释放取消或失败请求的资源，后续迟到的输出因请求已移除而被忽略。"""
+        req_id = state.req_id
+        del self._requests[req_id]
+        state.status = status
         self.connector.drop_request(req_id)
         for stage in self.stages.values():
             stage.abort(req_id)
         for proc in self.processors.values():
             proc.cleanup(req_id)
-        self._active_req_stages = {
-            key for key in self._active_req_stages if key[0] != req_id
-        }
+        state.active_stage_ids.clear()
+        state.pending_transfers = 0

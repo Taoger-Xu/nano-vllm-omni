@@ -43,7 +43,11 @@ class CausalDiffusionStage(BaseStage):
             if not self._waiting:
                 return []
             _, (state, payload) = self._waiting.popitem(last=False)
-            self.engine.initialize_request(payload)
+            try:
+                self.engine.initialize_request(payload)
+            except Exception:
+                self.failed_req_id = state.req_id
+                raise
             self._running = state
 
         state = self._running
@@ -67,6 +71,7 @@ class CausalDiffusionStage(BaseStage):
                 state.step_in_chunk = 0
             return [StageOutput(state.req_id, self.stage_id, output, finished)]
         except Exception as error:
+            self.failed_req_id = state.req_id
             try:
                 self._release_running()
             except Exception as cleanup_error:

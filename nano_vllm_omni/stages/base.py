@@ -14,6 +14,8 @@ class BaseStage(ABC):
     def __init__(self, config: StageConfig) -> None:
         self.config = config
         self.stage_id = config.stage_id
+        # 单请求执行失败且其他请求可安全继续时，由阶段报告本步失败的请求。
+        self.failed_req_id: str | None = None
 
     @abstractmethod
     def add_request(self, payload: StagePayload) -> None:

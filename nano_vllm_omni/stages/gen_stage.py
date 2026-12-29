@@ -24,15 +24,18 @@ class GenStage(BaseStage):
         super().__init__(config)
         self.decode_fn = decode_fn
         self._queue: deque[StagePayload] = deque()
-        self._aborted: set[str] = set()
+        self._open_streams: set[str] = set()
 
     def add_request(self, payload: StagePayload) -> None:
-        self._aborted.discard(payload.req_id)
+        if not payload.is_finished:
+            self._open_streams.add(payload.req_id)
         self._queue.append(payload)
 
     def update_request(self, payload: StagePayload) -> None:
-        if payload.req_id in self._aborted:
+        if payload.req_id not in self._open_streams:
             return
+        if payload.is_finished:
+            self._open_streams.discard(payload.req_id)
         self._queue.append(payload)
 
     def step(self) -> list[StageOutput]:
@@ -41,13 +44,7 @@ class GenStage(BaseStage):
 
         batch: list[StagePayload] = []
         while self._queue and len(batch) < self.config.max_num_seqs:
-            item = self._queue.popleft()
-            if item.req_id in self._aborted:
-                continue
-            batch.append(item)
-
-        if not batch:
-            return []
+            batch.append(self._queue.popleft())
 
         decoded_payloads = self.decode_fn(batch)
         if len(decoded_payloads) != len(batch):
@@ -71,5 +68,5 @@ class GenStage(BaseStage):
         return len(self._queue) > 0
 
     def abort(self, req_id: str) -> None:
-        self._aborted.add(req_id)
+        self._open_streams.discard(req_id)
         self._queue = deque(item for item in self._queue if item.req_id != req_id)

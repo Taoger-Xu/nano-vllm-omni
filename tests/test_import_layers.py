@@ -1,7 +1,7 @@
 """AST 静态架构分层护栏单测（仿照 mlc-ai/pith-train 的 test_import_layers.py）。
 
 纯 CPU 毫秒级运行，强制守护 nano-vllm-omni 与 vLLM-Omni 对齐的 5 条分层红线：
-1. 基础契约层（config/payload/connector/processor）不得反向依赖 stages/orchestrator/models；
+1. 基础契约层（config/payload/request/connector/processor）不得反向依赖 stages/orchestrator/models；
 2. 通用阶段层（stages/）不得 import 具体模型（models/）或编排器（orchestrator）；
 3. 编排器（orchestrator.py）只能依赖 BaseStage 等抽象基类，不得 import 具体模型或具体 Stage 实现；
 4. 不同模型适配包（models/<A> 与 models/<B>）之间禁止互相 import；
@@ -36,10 +36,11 @@ def _extract_internal_imports(py_file: Path) -> list[str]:
 
 
 def test_foundation_modules_do_not_import_upper_layers() -> None:
-    """规则 1：基础层（config/payload/connector/processor）不得依赖 stages / orchestrator / models。"""
+    """规则 1：基础层（config/payload/request/connector/processor）不得依赖 stages / orchestrator / models。"""
     foundation_files = [
         PKG_ROOT / "config.py",
         PKG_ROOT / "payload.py",
+        PKG_ROOT / "request.py",
         PKG_ROOT / "connector.py",
         PKG_ROOT / "processor.py",
     ]

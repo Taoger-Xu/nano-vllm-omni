@@ -17,6 +17,7 @@ from nano_vllm_omni.processor import (
     PassthroughProcessor,
     TokenChunkRampProcessor,
 )
+from nano_vllm_omni.request import OrchestratorRequestState, RequestStatus
 from nano_vllm_omni.stages import (
     ARScheduler,
     ARStage,
@@ -55,6 +56,8 @@ __all__ = [
     "OmniPipeline",
     "OmniSequence",
     "Orchestrator",
+    "OrchestratorRequestState",
+    "RequestStatus",
     "PagedKVCache",
     "PassthroughProcessor",
     "PayloadMetaKeys",
