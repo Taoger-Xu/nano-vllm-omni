@@ -3,13 +3,13 @@ pageClass: model-guide
 description: 用 Qwen2.5-Omni 生成一段杭州语音导览，从第一次调用理解用户接口的六个核心概念。
 ---
 
-# 使用示例与核心抽象
+# 用户接口设计：使用示例与核心抽象
 
 用户接口设计 · 第 1 篇
 
 ## 1. 如何设计一个符合用户使用习惯的推理接口？
 
-假设你第一次使用 `nano-vllm-omni`，希望运行一个 Qwen2.5-Omni 模型。下面用开发版的同步入口生成一段杭州语音导览。
+假设你第一次使用 `nano-vllm-omni`，希望运行一个 Qwen2.5-Omni 模型。
 
 ```python
 from nano_vllm_omni import Omni
@@ -18,33 +18,71 @@ from nano_vllm_omni.models.qwen2_5_omni import (
     Qwen25OmniRequest,
 )
 
-# 加载模型并创建推理入口
+# 1. 加载模型
 pipeline = Qwen25OmniPipeline.from_pretrained(
     "Qwen/Qwen2.5-Omni-3B",
     device="cuda:0",
-    async_chunk=True,
 )
+
+# 2. 创建推理入口
 omni = Omni(pipeline)
 
-# 构造输入
-request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
+# 3. 构造输入
+request = Qwen25OmniRequest(
+    prompt="介绍一下杭州",
+    speaker="Chelsie",
+)
 
-# 执行推理
+# 4. 执行推理
 result = omni.generate(request)
 
-# 获取文字、音频波形和采样率
+# 5. 获取结果
 print(result.text)
 print(result.audio, result.sample_rate)
 ```
 
-这段程序只加载一次模型。下次要介绍苏州，复用 `omni`，换一条请求即可。沿着这段代码看，用户最关心四个问题。
+对于一个模型使用者而言，使用推理框架通常只需要关心四个问题。
 
-| 用户的问题 | 核心抽象 | 示例中的操作 |
+1. **如何加载模型？**
+2. **如何构造输入？**
+3. **如何执行推理？**
+4. **如何获取结果？**
+
+`nano-vllm-omni` 的用户接口围绕这四个问题进行设计。
+
+```mermaid
+flowchart TB
+    A["User Interface"]
+
+    A --> B["Pipeline"]
+    A --> C["Request"]
+    A --> D["Omni / AsyncOmni"]
+    A --> E["Output / Result"]
+
+    B --> B1["如何加载模型？"]
+    C --> C1["如何构造输入？"]
+    D --> D1["如何执行推理？"]
+    E --> E1["如何获取结果？"]
+
+    style A fill:#e8edfa,color:#24385d
+    style B fill:#fff1d6,color:#795313
+    style C fill:#fff1d6,color:#795313
+    style D fill:#e4f3ed,color:#205440
+    style E fill:#fff1d6,color:#795313
+```
+
+| 核心抽象 | 职责 | Qwen2.5-Omni 示例 |
 |---|---|---|
-| 如何加载模型？ | Pipeline | `Qwen25OmniPipeline.from_pretrained()` 加载权重并装配推理阶段 |
-| 如何构造输入？ | Request | `Qwen25OmniRequest` 指定提示词和音色 |
-| 如何执行推理？ | Omni / AsyncOmni | 调用 `omni.generate(request)` 等待完整回答 |
-| 如何获取结果？ | Output / Result | 从 `Qwen25OmniResult` 读取文字和语音，或用 `stream()` 逐个读取 `OmniOutput` |
+| `Pipeline` | 加载模型权重，装配推理流水线 | `Qwen25OmniPipeline` |
+| `Request` | 描述模型输入与生成参数 | `Qwen25OmniRequest` |
+| `Omni` / `AsyncOmni` | 提供统一的同步与异步推理入口 | `omni.generate(request)` |
+| `Output` / `Result` | 返回增量输出或完整推理结果 | `OmniOutput`、`Qwen25OmniResult` |
+
+这种设计将模型相关的输入、输出和装配逻辑封装在具体模型中，同时为不同模型提供统一的推理调用方式。
+
+用户无需了解底层的 Stage 划分、KV Cache 管理、请求调度以及跨设备通信，就能够完成一次完整的推理。
+
+以上示例使用开发版同步入口。模型只需加载一次，下次要介绍苏州，复用 `omni`，换一条请求即可。
 
 ### 换一个模型，哪些接口还能复用？
 
@@ -74,12 +112,21 @@ flowchart TB
 
 右侧的调用方式可以复用。应用仍然用 `generate(request)` 获取完整结果，或用 `stream(request)` 读取增量事件。图中的 `AsyncOmni` 是规划中的异步入口。
 
-## 2. 用户如何使用 nano-omni？
+## 2. 用户如何使用 nano-vllm-omni？
 
-| 使用场景 | 等待完整结果 | 逐块接收 | 多条请求 |
-|---|---|---|---|
-| 离线脚本 · 开发版 | `generate()` | `for` + `stream()` | `generate_batch()` |
-| 在线应用 · 规划中 | `await generate()` | `async for` + `stream()` | 独立提交，可用 `gather()` 等待 |
+在实际应用中，用户还会根据不同场景选择不同的推理方式。
+
+| 使用场景 | 推理方式 | 接口 |
+|---|---|---|
+| 单次模型推理 | 同步单请求 | `generate()` |
+| 离线数据集评测 | 同步批量推理 | `generate_batch()` |
+| 实时文字与语音生成 | 同步流式推理 | `stream()` |
+| 在线应用 | 异步推理 | `await generate()` |
+| 多用户服务 | 异步并发推理 | `asyncio.gather()` |
+| 实时交互服务 | 异步流式推理 | `async for` |
+| 用户中途断开 | 异步取消请求 | `abort()` |
+
+接下来分别介绍这七种推理方式，以及它们背后的接口设计。前三种使用开发版同步入口，后四种展示规划中的异步接口。
 
 ### 2.1 同步单请求推理
 
@@ -112,6 +159,8 @@ for city, answer in zip(cities, results):
 ```
 
 ### 2.3 同步流式推理
+
+要让模型的下游阶段提前消费分块，可以在第一节加载模型时传入 `async_chunk=True`。
 
 游客想边看字幕边听语音时，改用 `stream()`。每次迭代得到一个 `OmniOutput` 事件。这里用应用提供的 `play_audio` 表示播放函数，传入波形和采样率。没有播放器时，可以将这一行换成 `print(output.audio.shape)`。
 
@@ -196,7 +245,12 @@ async with AsyncOmni(pipeline) as async_omni:
 
 ## 3. 从一次调用看六个核心概念
 
-前四项描述一次推理。后两项来自应用持续运行时的两个问题：一位游客离开时，怎么停止他的回答？整个导览服务关机时，怎么结束所有后台工作？
+最初的四个问题涵盖了从加载模型到获取结果的过程。看过七种用法后，还需要考虑两个时间范围不同的问题。
+
+- **Request Lifecycle（请求生命周期）**　游客中途离开时，如何只停止他的回答，让其他游客继续收听？
+- **Engine Lifecycle（引擎生命周期）**　导览服务何时启动后台推理循环？服务关闭时，如何结束所有后台工作？
+
+加上这两个生命周期，用户接口就从四个基本需求扩展到六个核心概念。
 
 ```mermaid
 flowchart TB
