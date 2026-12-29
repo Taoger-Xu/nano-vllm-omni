@@ -96,7 +96,7 @@ export default defineConfig({
         items: [
           { text: '01 · 使用示例与核心抽象', link: '/user-interface' },
           { text: '02 · Omni 与同步推理', link: '/user-interface-sync' },
-          { text: '03 · AsyncOmni 与请求生命周期', link: '/user-interface-async' },
+          { text: '03 · AsyncOmni 与异步推理', link: '/user-interface-async' },
           { text: '04 · Pipeline 契约与内部实现', link: '/architecture' },
         ],
       },

@@ -28,7 +28,7 @@ features:
     details: 用 Qwen2.5-Omni-3B 运行图文输入、批量生成和语音流式输出，观察分块对首包延迟的影响。
   - icon: 🔀
     title: 异步与双卡路线
-    details: 异步入口支持动态提交与独立取消，已通过 CPU 测试。跨卡阶段并行仍在规划中。
+    details: 异步入口支持动态提交与独立取消，已在 L4 上验证 Qwen2.5-Omni-3B。跨卡阶段并行仍在规划中。
   - icon: 🤖
     title: Agent-Native 工程实践
     details: 通过显式 Pipeline、类型协议、AST 分层检查和 CPU 迷你权重测试，让开发者和 Agent 能追踪、修改并验证推理流程。

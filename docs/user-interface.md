@@ -553,5 +553,5 @@ flowchart TB
 | 我现在要做什么 | 对应入口 | 阅读 |
 |---|---|---|
 | 保存一段语音、批量生成城市介绍、边生成边播放 | 开发版 `Omni` | [第 2 篇 · 同步推理](./user-interface-sync) |
-| 同时接待多位游客，允许某一位中途退出 | `AsyncOmni` | [第 3 篇 · 异步请求生命周期](./user-interface-async) |
+| 同时接待多位游客，允许某一位中途退出 | `AsyncOmni` | [第 3 篇 · AsyncOmni 与异步推理](./user-interface-async) |
 | 让新模型也能用同一个入口 | `OmniPipeline` 协议 | [第 4 篇 · 契约与内部实现](./architecture#protocol) |

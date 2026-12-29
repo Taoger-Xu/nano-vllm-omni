@@ -29,7 +29,7 @@
 
 框架保留 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 的 Stage、Orchestrator、Connector 和阶段输入转换等核心抽象。模型通过 Python 类型显式装配，开发者和 AI Agent 可以从调用入口追到计算代码，再用对应测试验证修改。
 
-> **当前进度**　同步单请求、批量生成、流式文字与音频已接入。`AsyncOmni` 已通过 CPU 并发、流式与取消测试，真实 GPU 异步推理待验证，单机双卡阶段并行是后续目标。通用核心的长期预算约为 5,000 行 Python，模型适配、测试和示例单独统计。
+> **当前进度**　同步单请求、批量生成、流式文字与音频已接入。`AsyncOmni` 已通过 CPU 测试和 [L4 真权重验证](docs/user-interface-async.md#l4)，覆盖并发、流式与取消，单机双卡阶段并行是后续目标。通用核心的长期预算约为 5,000 行 Python，模型适配、测试和示例单独统计。
 
 ## 🧭 从哪里开始？
 
@@ -60,7 +60,7 @@
 |---|---|---|
 | [01 · 使用示例与核心抽象](docs/user-interface.md) | 换一个模型，哪些用户代码可以复用？ | [运行示例](examples/run_qwen25_omni.py) |
 | [02 · Omni 与同步推理](docs/user-interface-sync.md) | `next()`、`step()` 和 `yield` 如何协作？ | [同步入口](nano_vllm_omni/entrypoints/omni.py) · [测试](tests/test_omni_pipeline.py) |
-| [03 · AsyncOmni 与请求生命周期](docs/user-interface-async.md) | 用户如何独立加入、接收结果和取消？ | [异步入口](nano_vllm_omni/entrypoints/async_omni.py) · [CPU 测试](tests/test_async_omni.py) |
+| [03 · AsyncOmni 与异步推理](docs/user-interface-async.md) | 用户如何独立加入、接收结果和取消？ | [异步入口](nano_vllm_omni/entrypoints/async_omni.py) · [CPU 测试](tests/test_async_omni.py) |
 | [04 · Pipeline 契约与内部实现](docs/architecture.md) | Protocol 怎样关联模型与请求、结果类型？ | [Pipeline 协议](nano_vllm_omni/pipeline.py) |
 
 ### 三、推理框架层设计
