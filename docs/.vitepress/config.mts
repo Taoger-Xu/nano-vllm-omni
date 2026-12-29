@@ -1,5 +1,11 @@
 import { defineConfig } from 'vitepress'
 
+const frameworkGuides = [
+  { text: '01 · Orchestrator 与多阶段调度', link: '/framework-orchestrator' },
+  { text: '02 · StagePayload、Processor 与 Connector', link: '/framework-transfer' },
+  { text: '03 · Stage 执行与显存管理', link: '/framework-execution' },
+]
+
 const modelGuides = [
   {
     text: 'Category 1 · Qwen2.5-Omni-3B',
@@ -60,7 +66,8 @@ export default defineConfig({
       { text: '首页', link: '/' },
       { text: '模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
       { text: '用户接口设计', link: '/user-interface' },
-      { text: '模型实战', items: modelGuides },
+      { text: '推理框架层设计', items: frameworkGuides },
+      { text: '模型接入实战', items: modelGuides },
       { text: '路线图', link: '/roadmap' },
     ],
 
@@ -85,12 +92,17 @@ export default defineConfig({
         ],
       },
       {
-        text: '三、模型接入实战',
+        text: '三、推理框架层设计',
+        collapsed: false,
+        items: frameworkGuides,
+      },
+      {
+        text: '四、模型接入实战',
         collapsed: false,
         items: modelGuides.map(group => ({ ...group, collapsed: false })),
       },
       {
-        text: '四、开发与规划',
+        text: '五、开发与规划',
         collapsed: false,
         items: [
           { text: '文档开发规范', link: '/documentation-guide' },
