@@ -108,9 +108,63 @@ flowchart TB
     style C fill:#e4f3ed,color:#205440
 ```
 
-如果把语音导览换成西湖日出视频，左侧的具体类型随模型变化。加载视频模型时要装配不同的阶段，输入从音色换成帧数等视频参数，输出从波形和采样率换成视频帧和帧率。
+不同模型的网络结构、输入参数和输出结果各有差异。对比下面两段代码，看看从语音生成切换到视频生成时，哪些行需要修改，哪些行可以原样保留。示例中的 `model_path` 分别指向对应模型的权重目录。
 
-右侧的调用方式可以复用。应用仍然用 `generate(request)` 获取完整结果，或用 `stream(request)` 读取增量事件。图中的 `AsyncOmni` 是规划中的异步入口。
+#### Qwen2.5-Omni · 语音生成
+
+```python
+pipeline = Qwen25OmniPipeline.from_pretrained(model_path)
+omni = Omni(pipeline)
+
+request = Qwen25OmniRequest(
+    prompt="介绍一下杭州",
+    speaker="Chelsie",
+)
+
+result = omni.generate(request)
+
+print(result.text)
+print(result.audio)
+```
+
+#### LingBot-Video · 视频生成（目标接口）
+
+以下代码展示计划中的视频模型接口，当前开发版尚未提供这套完整调用方式。
+
+```python
+pipeline = LingBotVideoPipeline.from_pretrained(model_path)
+omni = Omni(pipeline)
+
+request = LingBotVideoRequest(
+    prompt="西湖日出",
+    num_frames=81,
+)
+
+result = omni.generate(request)
+
+print(result.video)
+print(result.fps)
+```
+
+两段代码都用 `omni = Omni(pipeline)` 创建入口，用 `result = omni.generate(request)` 执行推理。变化的是选用哪条流水线、向请求传入哪些参数，以及从结果中读取哪些字段。
+
+| 核心抽象 | Qwen2.5-Omni | LingBot-Video（目标接口） | 是否统一 |
+|---|---|---|---|
+| Pipeline | `Qwen25OmniPipeline` | `LingBotVideoPipeline` | 模型专属 |
+| Request | `Qwen25OmniRequest` | `LingBotVideoRequest` | 模型专属 |
+| Result | `Qwen25OmniResult` | `LingBotVideoResult` | 模型专属 |
+| 推理入口 | `Omni` | `Omni` | 统一 |
+| 推理方法 | `generate()` | `generate()` | 统一 |
+| 流式输出 | `OmniOutput` | `OmniOutput` | 统一事件类型 |
+
+图中的两类接口分别承担以下职责。
+
+- **Model-Specific Interface（模型专属接口）** 由具体模型定义。Pipeline 负责加载权重和装配推理阶段，Request 描述输入参数，Result 描述完整结果。
+- **Model-Agnostic Interface（模型无关接口）** 由框架统一提供。开发版的 `Omni` 负责同步推理，`stream(request)` 逐个交付 `OmniOutput` 事件。规划中的 `AsyncOmni` 将提供异步推理和独立的请求生命周期管理。
+
+接入新模型时，开发者定义对应的 Pipeline、Request 和 Result，并通过 [`OmniPipeline` 协议](./architecture#protocol) 提供已装配的编排器、请求转换和结果聚合逻辑，就能复用现有的推理入口。模型能否逐块输出、每块包含多少数据，取决于具体流水线的实现。
+
+**统一推理调用方式，保留不同模型的输入、输出与计算特性。**
 
 ## 2. 用户如何使用 nano-vllm-omni？
 
