@@ -84,29 +84,7 @@ flowchart TB
 
 以上示例使用开发版同步入口。模型只需加载一次，下次要介绍苏州，复用 `omni`，换一条请求即可。
 
-### 换一个模型，哪些接口还能复用？
-
-```mermaid
-flowchart TB
-    A["User Interface"]
-    A --> B["Model-Specific Interface"]
-    A --> C["Model-Agnostic Interface"]
-    B --> D["Pipeline"]
-    B --> E["Request"]
-    B --> F["Result"]
-    C --> G["Omni"]
-    C --> H["AsyncOmni"]
-    C --> I["OmniOutput"]
-    D --> D1["模型加载与装配"]
-    E --> E1["模型专属输入"]
-    F --> F1["模型专属结果"]
-    G --> G1["同步推理"]
-    H --> H1["异步推理"]
-    I --> I1["统一增量输出"]
-    style A fill:#e8edfa,color:#24385d
-    style B fill:#fff1d6,color:#795313
-    style C fill:#e4f3ed,color:#205440
-```
+### 接口设计
 
 不同模型的网络结构、输入参数和输出结果各有差异。对比下面两段代码，看看从语音生成切换到视频生成时，哪些行需要修改，哪些行可以原样保留。示例中的 `model_path` 分别指向对应模型的权重目录。
 
@@ -157,12 +135,34 @@ print(result.fps)
 | 推理方法 | `generate()` | `generate()` | 统一 |
 | 流式输出 | `OmniOutput` | `OmniOutput` | 统一事件类型 |
 
-图中的两类接口分别承担以下职责。
+这两类接口分别承担以下职责。
 
 - **Model-Specific Interface（模型专属接口）** 由具体模型定义。Pipeline 负责加载权重和装配推理阶段，Request 描述输入参数，Result 描述完整结果。
 - **Model-Agnostic Interface（模型无关接口）** 由框架统一提供。开发版的 `Omni` 负责同步推理，`stream(request)` 逐个交付 `OmniOutput` 事件。规划中的 `AsyncOmni` 将提供异步推理和独立的请求生命周期管理。
 
-接入新模型时，开发者定义对应的 Pipeline、Request 和 Result，并通过 [`OmniPipeline` 协议](./architecture#protocol) 提供已装配的编排器、请求转换和结果聚合逻辑，就能复用现有的推理入口。模型能否逐块输出、每块包含多少数据，取决于具体流水线的实现。
+接入新模型时，开发者定义对应的 Pipeline、Request 和 Result，并通过 [**`OmniPipeline` 协议**](./architecture#protocol) 提供已装配的编排器、请求转换和结果聚合逻辑，就能复用现有的推理入口。模型能否逐块输出、每块包含多少数据，取决于具体流水线的实现。
+
+```mermaid
+flowchart TB
+    A["User Interface"]
+    A --> B["Model-Specific Interface"]
+    A --> C["Model-Agnostic Interface"]
+    B --> D["Pipeline"]
+    B --> E["Request"]
+    B --> F["Result"]
+    C --> G["Omni"]
+    C --> H["AsyncOmni"]
+    C --> I["OmniOutput"]
+    D --> D1["模型加载与装配"]
+    E --> E1["模型专属输入"]
+    F --> F1["模型专属结果"]
+    G --> G1["同步推理"]
+    H --> H1["异步推理"]
+    I --> I1["统一增量输出"]
+    style A fill:#e8edfa,color:#24385d
+    style B fill:#fff1d6,color:#795313
+    style C fill:#e4f3ed,color:#205440
+```
 
 **统一推理调用方式，保留不同模型的输入、输出与计算特性。**
 
