@@ -1,9 +1,18 @@
 import { defineConfig } from 'vitepress'
 
 const frameworkGuides = [
-  { text: '01 · Orchestrator 与多阶段调度', link: '/framework-orchestrator' },
-  { text: '02 · StagePayload、Processor 与 Connector', link: '/framework-transfer' },
-  { text: '03 · Stage 执行与显存管理', link: '/framework-execution' },
+  { text: '01 · 从 Model 到 Stage，再到 Orchestrator', link: '/framework-overview' },
+  { text: '02 · Pipeline 与 StageConfig', link: '/framework-pipeline' },
+  { text: '03 · 数据契约与请求生命周期', link: '/framework-contracts' },
+  { text: '04 · Stage 的统一执行抽象', link: '/framework-execution' },
+  { text: '05 · Orchestrator 与多阶段编排', link: '/framework-orchestrator' },
+  { text: '06 · Connector 与 StageInputProcessor', link: '/framework-transfer' },
+  { text: '07 · Scheduler 与连续批处理', link: '/framework-scheduler' },
+  { text: '08 · ModelRunner 与模型执行', link: '/framework-runner' },
+  { text: '09 · KV Cache 与显存管理', link: '/framework-kv-cache' },
+  { text: '10 · Engine Loop 与异步运行时（设计）', link: '/framework-runtime' },
+  { text: '11 · StageWorker 与物理执行（设计）', link: '/framework-worker' },
+  { text: '12 · 双卡流水线并行（设计）', link: '/framework-parallel' },
 ]
 
 const modelGuides = [

@@ -1,9 +1,13 @@
 ---
 pageClass: model-guide
+description: "如何把七个音频码分成三块并保留左上下文？"
 ---
-# StagePayload、Processor 与 Connector
 
-推理框架层设计 · 第 2 篇　[编排](./framework-orchestrator) → **传输** → [执行](./framework-execution)
+# Connector 与 StageInputProcessor
+
+[推理框架层设计](./framework-overview) · 第 6 篇
+
+源码定位 · [processor.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/processor.py) · [connector.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/connector.py)
 
 Talker 每次可以生成一个音频码，声码器却希望看到一段连续的音频码。谁来决定积累多少个再交给下游？当两条语音同时生成时，又怎样保证它们不会拼在一起？
 
@@ -66,4 +70,8 @@ processor.cleanup("A")
 python -m pytest -q tests/test_stage_abstraction.py -k "sync_pipeline or async_chunk"
 ```
 
-拿到一块输入后，不同阶段又怎样推进计算？继续阅读 [Stage 执行与显存管理](./framework-execution)。
+---
+
+上一篇 · [05 · Orchestrator 与多阶段编排](./framework-orchestrator)
+
+下一篇 · [07 · Scheduler 与连续批处理](./framework-scheduler)

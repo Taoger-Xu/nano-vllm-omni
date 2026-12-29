@@ -37,7 +37,7 @@
 |---|---|---|
 | 在本机读懂推理循环 | [CPU 快速开始](#cpu) → [两阶段实验](docs/framework-orchestrator.md) | 第一次调度返回空列表，第二次才收到事件 |
 | 运行真实模型 | [GPU 快速开始](#gpu) → [Qwen 接入实战](docs/Qwen2.5-Omni-3B-practice.md) | 获得文字回答和一个 WAV 文件 |
-| 从源码理解框架 | [同步生成器](docs/user-interface-sync.md) → [调度](docs/framework-orchestrator.md) → [传输](docs/framework-transfer.md) → [执行](docs/framework-execution.md) | 解释一次取值为什么可能触发多轮计算 |
+| 从源码理解框架 | [同步生成器](docs/user-interface-sync.md) → [框架总览](docs/framework-overview.md) → [编排](docs/framework-orchestrator.md) → [模型执行](docs/framework-runner.md) | 解释一次取值为什么可能触发多轮计算 |
 | 接入或扩展模型 | [接口契约](docs/architecture.md) → [模型适配代码](nano_vllm_omni/models/) → [分层检查](tests/test_import_layers.py) | 让模型专属的输入和输出复用统一入口 |
 
 **阅读基础**　熟悉 Python 的类、列表和字典即可开始。阅读模型计算时建议了解 PyTorch 张量、Attention 和自回归生成。第一部分介绍模型差异，第二部分补充生成器与异步调用，第三部分的实验无需下载权重。
@@ -65,11 +65,22 @@
 
 ### 三、推理框架层设计
 
+第 1～9 章沿源码追踪一次语音生成。第 10～12 章讨论异步调度与双卡执行的设计，源码列指向当前实现。
+
 | 章节 | 核心问题 | 源码与实验 |
 |---|---|---|
-| [01 · Orchestrator 与多阶段调度](docs/framework-orchestrator.md) | 一轮没有输出，为什么还要继续运行？ | [编排器](nano_vllm_omni/orchestrator.py) · [三阶段测试](tests/test_stage_abstraction.py) |
-| [02 · StagePayload、Processor 与 Connector](docs/framework-transfer.md) | 如何把七个音频码分成三块，并保留左上下文？ | [转换](nano_vllm_omni/processor.py) · [队列](nano_vllm_omni/connector.py) |
-| [03 · Stage 执行与显存管理](docs/framework-execution.md) | 谁选择本轮请求？900 MiB 能容纳多少个 KV 块？ | [调度器](nano_vllm_omni/stages/ar/scheduler.py) · [缓存测试](tests/test_kv_cache.py) |
+| [01 · 从 Model 到 Stage，再到 Orchestrator](docs/framework-overview.md) | 为什么一个 forward() 管不了整条流水线？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
+| [02 · Pipeline 与 StageConfig](docs/framework-pipeline.md) | 谁定义阶段依赖，谁装配实例？ | [config.py](nano_vllm_omni/config.py) · [models/qwen2_5_omni/pipeline.py](nano_vllm_omni/models/qwen2_5_omni/pipeline.py) |
+| [03 · 数据契约与请求生命周期](docs/framework-contracts.md) | 文字结束后为什么还要等待音频？ | [payload.py](nano_vllm_omni/payload.py) · [pipeline.py](nano_vllm_omni/pipeline.py) |
+| [04 · Stage 的统一执行抽象](docs/framework-execution.md) | 三种计算范式如何共用 step()？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [stages/gen_stage.py](nano_vllm_omni/stages/gen_stage.py) |
+| [05 · Orchestrator 与多阶段编排](docs/framework-orchestrator.md) | 一轮没有输出，为什么还要继续运行？ | [orchestrator.py](nano_vllm_omni/orchestrator.py) · [tests/test_stage_abstraction.py](tests/test_stage_abstraction.py) |
+| [06 · Connector 与 StageInputProcessor](docs/framework-transfer.md) | 如何把七个音频码分成三块并保留左上下文？ | [processor.py](nano_vllm_omni/processor.py) · [connector.py](nano_vllm_omni/connector.py) |
+| [07 · Scheduler 与连续批处理](docs/framework-scheduler.md) | 新请求如何加入下一轮计算？ | [stages/ar/scheduler.py](nano_vllm_omni/stages/ar/scheduler.py) · [tests/test_ar_stage.py](tests/test_ar_stage.py) |
+| [08 · ModelRunner 与模型执行](docs/framework-runner.md) | 一批变长序列如何得到各自的下一个 Token？ | [stages/ar/model_runner.py](nano_vllm_omni/stages/ar/model_runner.py) · [stages/ar/ar_stage.py](nano_vllm_omni/stages/ar/ar_stage.py) |
+| [09 · KV Cache 与显存管理](docs/framework-kv-cache.md) | 900 MiB 能容纳多少个 KV 块？ | [stages/ar/kv_cache.py](nano_vllm_omni/stages/ar/kv_cache.py) · [stages/ar/block_manager.py](nano_vllm_omni/stages/ar/block_manager.py) |
+| [10 · Engine Loop 与异步运行时（设计）](docs/framework-runtime.md) | 用户暂停读取时谁继续推进推理？ | [entrypoints/omni.py](nano_vllm_omni/entrypoints/omni.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
+| [11 · StageWorker 与物理执行（设计）](docs/framework-worker.md) | 阶段逻辑和设备资源怎样分工？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [stages/ar/ar_stage.py](nano_vllm_omni/stages/ar/ar_stage.py) |
+| [12 · 双卡流水线并行（设计）](docs/framework-parallel.md) | 如何验证两张 GPU 的计算真的重叠？ | [connector.py](nano_vllm_omni/connector.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
 
 ### 四、模型接入实战
 
@@ -101,7 +112,7 @@ python -m pip install -e ".[dev]"
 python -m pytest -q tests/test_omni_pipeline.py tests/test_stage_abstraction.py
 ```
 
-先看 [EchoPipeline](tests/test_omni_pipeline.py)，它把字符编码交给轻量阶段，能验证单请求、批量顺序和提前关闭。然后运行 [第三部分的第一个实验](docs/framework-orchestrator.md)，观察 Connector 里有数据时 `has_pending()` 为什么仍然为真。完整回归使用 `python -m pytest -q tests/`。
+先看 [EchoPipeline](tests/test_omni_pipeline.py)，它把字符编码交给轻量阶段，能验证单请求、批量顺序和提前关闭。然后运行 [第 5 章的两阶段实验](docs/framework-orchestrator.md)，观察 Connector 里有数据时 `has_pending()` 为什么仍然为真。完整回归使用 `python -m pytest -q tests/`。
 
 <a id="gpu"></a>
 

@@ -1,9 +1,13 @@
 ---
 pageClass: model-guide
+description: "一轮没有输出，为什么还要继续运行？"
 ---
-# Orchestrator 如何推进多阶段推理？
 
-推理框架层设计 · 第 1 篇　[用户接口与同步推理](./user-interface-sync) → **编排** → [传输](./framework-transfer) → [执行](./framework-execution)
+# Orchestrator 与多阶段编排
+
+[推理框架层设计](./framework-overview) · 第 5 篇
+
+源码定位 · [orchestrator.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/orchestrator.py) · [tests/test_stage_abstraction.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/tests/test_stage_abstraction.py)
 
 用户调用一次 `generate()`，模型可能执行几十轮计算。上一部分从调用方看 `yield` 怎样交付事件。这一部分进入 [Orchestrator](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/orchestrator.py)，从执行侧看一轮里哪些阶段能运行。
 
@@ -92,4 +96,8 @@ print(runtime.trace_summary())
 python -m pytest -q tests/test_stage_abstraction.py -k "abort or trace"
 ```
 
-下一篇 [StagePayload、Processor 与 Connector](./framework-transfer) 会把两阶段之间的透传换成音频码分块。
+---
+
+上一篇 · [04 · Stage 的统一执行抽象](./framework-execution)
+
+下一篇 · [06 · Connector 与 StageInputProcessor](./framework-transfer)

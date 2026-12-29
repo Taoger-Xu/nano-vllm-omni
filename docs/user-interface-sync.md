@@ -75,7 +75,7 @@ flowchart TB
 `generate(request)` 把单条请求放进长度为 1 的列表，最后取回第一个结果。换成 `stream(request)`，同样会创建批次并遍历 `_run()`，但每收到一个事件就交给调用方，跳过按请求收集和最终聚合。
 :::
 
-熟悉入口的读者可以直接跳到[第 6 节的可运行实验](#step-and-yield)和[第 7 节的生成器调用链](#nested-generators)。关于阶段调度、数据传输和执行细节，见[第三部分 · 推理框架层设计](./framework-orchestrator)。
+熟悉入口的读者可以直接跳到[第 6 节的可运行实验](#step-and-yield)和[第 7 节的生成器调用链](#nested-generators)。关于阶段调度、数据传输和执行细节，见[第三部分 · 推理框架层设计](./framework-overview)。
 
 ## 1. Omni 在推理框架中的位置
 
