@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitepress'
 
 const frameworkGuides = [
-  { text: '01 · 从 Model 到 Stage，再到 Orchestrator', link: '/framework-overview' },
+  { text: '01 · 多阶段推理系统的抽象：Stage 与 Orchestrator', link: '/framework-overview' },
   { text: '02 · Pipeline 与 StageConfig', link: '/framework-pipeline' },
   { text: '03 · 数据契约与请求生命周期', link: '/framework-contracts' },
   { text: '04 · Stage 的统一执行抽象', link: '/framework-execution' },

@@ -69,7 +69,7 @@
 
 | 章节 | 核心问题 | 源码与实验 |
 |---|---|---|
-| [01 · 从 Model 到 Stage，再到 Orchestrator](docs/framework-overview.md) | 为什么一个 forward() 管不了整条流水线？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
+| [01 · 多阶段推理系统的抽象：Stage 与 Orchestrator](docs/framework-overview.md) | Stage 如何统一计算，Orchestrator 如何协调阶段？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
 | [02 · Pipeline 与 StageConfig](docs/framework-pipeline.md) | 谁定义阶段依赖，谁装配实例？ | [config.py](nano_vllm_omni/config.py) · [models/qwen2_5_omni/pipeline.py](nano_vllm_omni/models/qwen2_5_omni/pipeline.py) |
 | [03 · 数据契约与请求生命周期](docs/framework-contracts.md) | 文字结束后为什么还要等待音频？ | [payload.py](nano_vllm_omni/payload.py) · [pipeline.py](nano_vllm_omni/pipeline.py) |
 | [04 · Stage 的统一执行抽象](docs/framework-execution.md) | 三种计算范式如何共用 step()？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [stages/gen_stage.py](nano_vllm_omni/stages/gen_stage.py) |

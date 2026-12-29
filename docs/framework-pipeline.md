@@ -56,6 +56,6 @@ assert [s.final_output_type for s in cfg.stages if s.final_output] == ["text", "
 
 ---
 
-上一篇 · [01 · 从 Model 到 Stage，再到 Orchestrator](./framework-overview)
+上一篇 · [01 · 多阶段推理系统的抽象：Stage 与 Orchestrator](./framework-overview)
 
 下一篇 · [03 · 数据契约与请求生命周期](./framework-contracts)
