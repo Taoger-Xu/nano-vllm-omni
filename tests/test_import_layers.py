@@ -115,3 +115,10 @@ def test_model_public_classes_have_unique_greppable_names() -> None:
                     seen[node.name] = rel
 
     assert not duplicates, f"检测到重复的模型入口类名（违反一搜即中命名规范）: {duplicates}"
+
+
+def test_entrypoints_do_not_import_models() -> None:
+    """统一入口与流水线协议只能通过显式注入获得模型实现。"""
+    for path in [PKG_ROOT / "pipeline.py", *_iter_py_files(PKG_ROOT / "entrypoints")]:
+        for module in _extract_internal_imports(path):
+            assert not module.startswith("nano_vllm_omni.models"), (path, module)

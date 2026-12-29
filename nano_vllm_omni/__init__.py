@@ -2,6 +2,7 @@
 
 from nano_vllm_omni.config import PipelineConfig, SamplingParams, StageConfig, StageExecutionType
 from nano_vllm_omni.connector import BaseConnector, InProcessQueueConnector
+from nano_vllm_omni.entrypoints import Omni
 from nano_vllm_omni.orchestrator import Orchestrator, StageTrace
 from nano_vllm_omni.payload import (
     OmniOutput,
@@ -10,6 +11,7 @@ from nano_vllm_omni.payload import (
     StageOutput,
     StagePayload,
 )
+from nano_vllm_omni.pipeline import OmniPipeline, OmniRequestOutputs
 from nano_vllm_omni.processor import (
     BaseStageInputProcessor,
     PassthroughProcessor,
@@ -47,7 +49,10 @@ __all__ = [
     "GenStage",
     "InProcessQueueConnector",
     "KVCacheConfig",
+    "Omni",
     "OmniOutput",
+    "OmniRequestOutputs",
+    "OmniPipeline",
     "OmniSequence",
     "Orchestrator",
     "PagedKVCache",

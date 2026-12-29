@@ -71,7 +71,11 @@ class StageOutput:
 
 @dataclass
 class OmniOutput:
-    """Orchestrator 向用户返回的多模态输出结果。"""
+    """一次增量输出。流式解码时 text 仅含新增文字，字符尚未完整时为空串。
+
+    非文本事件或未提供解码器的模型允许 text 为 None。finished 只标记对应
+    阶段结束，整条请求以流迭代结束为准。
+    """
 
     req_id: str
     modality: str  # 输出模态："text" / "audio" / "image" / "video"
@@ -84,3 +88,4 @@ class OmniOutput:
     token_ids: list[int] = field(default_factory=list)
     chunk_idx: int = 0
     finished: bool = False
+    elapsed_s: float | None = None  # 入口记录的事件交付相对耗时，单位为秒

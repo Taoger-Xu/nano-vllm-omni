@@ -57,6 +57,18 @@ with closing(omni.stream(request)) as events:
 
 若要播放整段，连续消费音频块直到迭代结束。文本事件上的 `finished=True` 只表示对应阶段完成，后面仍可能收到语音。
 
+### 如何读取增量文字？
+
+Qwen 的文本事件保留本次新增的 `token_ids`，`text` 只包含新解码的文字。一个汉字或表情可能跨多个 Token，字节尚未收齐或只收到特殊 Token 时，`text` 可以是空字符串。继续读取后面的事件即可。
+
+```python
+for event in omni.stream(request):
+    if event.modality == "text" and event.text:
+        print(event.text, end="", flush=True)
+```
+
+`Omni` 在每条流开始时向支持 `StreamingTextPipeline` 的模型申请独立解码器。关闭流会释放未完成的字符。音频事件直接交付，完整结果仍由 `build_result()` 聚合。
+
 ## 4. 为什么已经开启分块，还要调用 stream？
 
 | 控制项 | 影响范围 | 可以观察到的区别 |

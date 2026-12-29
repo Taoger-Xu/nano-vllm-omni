@@ -8,7 +8,7 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 ## 一次请求为什么需要多个阶段？
 
-下图与后文的 `Omni`、`OmniPipeline` 和对应测试描述开发版接口。主分支的单卡推理示例见 `examples/run_qwen25_omni.py`。
+下图与后文的 `Omni`、`OmniPipeline` 和对应测试对应当前同步接口。主分支的单卡推理示例见 `examples/run_qwen25_omni.py`。
 
 用户发来一张图片，希望同时看到文字、听到回答。Thinker 每次预测文本 Token，Talker 根据文本和隐藏状态生成音频码，Token2Wav 将一组音频码解码成波形。三个阶段推进计算的单位不同，因此需要分别管理状态和调度时机。
 
@@ -234,7 +234,7 @@ flowchart TB
 # 先检查模块依赖方向
 PYTHONPATH=. pytest -q tests/test_import_layers.py
 
-# 仅开发版可运行以下统一入口和 Qwen 流水线测试
+# 验证统一入口和 Qwen 流水线
 PYTHONPATH=. pytest -q tests/test_omni_pipeline.py tests/test_qwen25_omni_pipeline.py
 ```
 

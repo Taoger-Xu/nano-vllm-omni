@@ -8,8 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from nano_vllm_omni.models.qwen2_5_omni.engine import Qwen25OmniEngine
-from nano_vllm_omni.models.qwen2_5_omni.pipeline import build_qwen25_omni_pipeline_config
+from nano_vllm_omni import Omni
+from nano_vllm_omni.models.qwen2_5_omni import Qwen25OmniPipeline, Qwen25OmniRequest
 
 
 def save_wav_24k(waveform: np.ndarray, output_path: Path, sample_rate: int = 24000) -> None:
@@ -41,16 +41,12 @@ def main() -> None:
         images = [Image.open(args.image).convert("RGB")]
 
     ramp = tuple(int(x) for x in args.chunk_ramp.split(",") if x.strip())
-    cfg = build_qwen25_omni_pipeline_config(
-        model_path=args.model_path,
-        async_chunk=args.async_chunk,
+    pipeline = Qwen25OmniPipeline.from_pretrained(
+        args.model_path, async_chunk=args.async_chunk, chunk_ramp=ramp,
     )
-    engine = Qwen25OmniEngine(
-        model_path=args.model_path,
-        pipeline_config=cfg,
-        chunk_ramp=ramp,
-    )
-    result = engine.generate(prompt=args.prompt, speaker=args.speaker, images=images)
+    omni = Omni(pipeline)
+    request = Qwen25OmniRequest(prompt=args.prompt, speaker=args.speaker, images=images)
+    result = omni.generate(request)
 
     wav_path = Path(args.output_wav)
     save_wav_24k(result.audio.numpy(), wav_path, sample_rate=result.sample_rate)

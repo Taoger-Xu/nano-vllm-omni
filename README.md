@@ -22,7 +22,7 @@
 
 ## 一条请求如何生成文字和语音？
 
-图中使用开发版统一入口展示三个阶段的数据流。
+图中使用统一入口展示三个阶段的数据流。
 
 ```mermaid
 flowchart TB
@@ -78,7 +78,7 @@ PYTHONPATH=. python examples/run_qwen25_omni.py \
   --output-wav output.wav
 ```
 
-**开发版 Python 接口**　以下示例依赖尚未合入主分支的统一入口。主分支请使用上方命令行示例。开发版使用显式装配的 `Omni`。整批生成用 `omni.generate_batch(requests)`，逐块读取用 `omni.stream(request)`。
+**Python 接口**　原 `Qwen25OmniEngine` 已移除，请使用显式装配的 `Omni`。整批生成用 `omni.generate_batch(requests)`，逐块读取用 `omni.stream(request)`。
 
 ```python
 from nano_vllm_omni import Omni
