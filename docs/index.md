@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: "nano-vllm-omni"
-  text: "从零构建全模态推理引擎"
-  tagline: "极简、可读、单卡可跑、Agent-Native —— 用 ~3K–7K 行纯 Python 代码拆解 vLLM-Omni 核心原理与六类模型架构。"
+  text: "极简全模态推理框架"
+  tagline: "保留 vLLM-Omni 的多阶段推理抽象。从单卡真权重推理起步，面向异步调度与单机双卡并行。"
   image:
     src: /logo.svg
     alt: nano-vllm-omni logo
@@ -21,15 +21,15 @@ hero:
 
 features:
   - icon: 🧱
-    title: 100% 对齐 vLLM-Omni 核心抽象
-    details: 完整复现 Orchestrator、ARStage / DiffusionStage / GenerationStage、Connector 与 StageInputProcessor，读懂即可无缝迁移至上游 vLLM-Omni。
+    title: 一套编排机制，六类模型
+    details: 从语音交互到视频生成和动作预测，了解不同模型如何组合自回归、扩散与分块解码阶段。
   - icon: ⚡
-    title: 真权重验证与全链路流式重叠
-    details: 内置 PagedKVCache、Prefix Caching、Async Chunk 0→1 & 1→2 流式重叠与 Chunk Ramp，在单卡 L4 上将 Qwen2.5-Omni-3B 首包语音延迟（TTFP）压缩 7.95x。
-  - icon: 🌐
-    title: 从全模态语音到 VLA
-    details: 沿语音、图像扩散、视频扩散、统一理解与生成、AR-Diffusion 和 VLA 六条路线学习模型架构。
+    title: 单卡真权重推理
+    details: 用 Qwen2.5-Omni-3B 运行图文输入、批量生成和语音流式输出，观察分块对首包延迟的影响。
+  - icon: 🔀
+    title: 异步与双卡路线
+    details: 计划支持请求动态加入、独立取消和跨卡阶段并行，分别验证请求隔离与计算重叠。
   - icon: 🤖
-    title: Agent-Native 紧凑架构
-    details: 仿照 PithTrain 理念：零隐式注册表魔法、显式 Protocol 契约、AST 分层护栏与 3 秒 CPU 迷你权重测试闭环，让人类与 AI Agent 都能一镜到底通读全仓。
+    title: Agent-Native 工程实践
+    details: 通过显式 Pipeline、类型协议、AST 分层检查和 CPU 迷你权重测试，让开发者和 Agent 能追踪、修改并验证推理流程。
 ---

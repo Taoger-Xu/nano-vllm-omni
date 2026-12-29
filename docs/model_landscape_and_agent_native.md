@@ -4,19 +4,49 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 # nano-vllm-omni 六类模型全景与 Agent-Native 架构
 
+**nano-vllm-omni** 保留 vLLM-Omni 的多阶段编排、阶段间传输和输入转换等核心抽象。当前可以在单卡上运行 Qwen2.5-Omni-3B。接下来要让多个请求独立进入和退出流水线，并让不同阶段在单机两张 GPU 上重叠执行。
+
+## 一次请求为什么需要多个阶段？
+
+下图与后文的 `Omni`、`OmniPipeline` 和对应测试描述开发版接口。主分支的单卡推理示例见 `examples/run_qwen25_omni.py`。
+
+用户发来一张图片，希望同时看到文字、听到回答。Thinker 每次预测文本 Token，Talker 根据文本和隐藏状态生成音频码，Token2Wav 将一组音频码解码成波形。三个阶段推进计算的单位不同，因此需要分别管理状态和调度时机。
+
+```mermaid
+flowchart TB
+    R["Request · 图片与问题"] --> O["Omni"]
+    O --> P["Pipeline.prepare_request"]
+    P -->|"StagePayload"| C["Orchestrator.submit / step"]
+    C --> T["Thinker · ARStage"]
+    T -->|"文本事件"| X["OmniOutput"]
+    T -->|"Token 与隐藏状态"| A["Talker · ARStage"]
+    A -->|"音频码分块"| V["Token2Wav · GenStage"]
+    V -->|"音频事件"| X
+    X -->|"stream"| S["逐块交付"]
+    X -->|"generate"| B["Pipeline.build_result"]
+    B --> Y["Result · 文本与语音"]
+    style O fill:#e8edfa,color:#24385d
+    style C fill:#e4f3ed,color:#205440
+    style X fill:#fff1d6,color:#795313
+```
+
+图中的阶段连线表示数据依赖。每轮由 `Orchestrator` 优先推进下游，`Connector` 暂存阶段间的 `StagePayload`，`StageInputProcessor` 负责转换输入。即使 Thinker 已输出最后一个文本 Token，声码器仍可能有音频块需要解码。
+
+换成视频模型，每次计算推进的是去噪时间步。接入时先确定**每个阶段的一步做什么、保留什么状态、何时能向下游交付数据**，就能判断哪些执行逻辑可以复用。
+
 <ModelLandscape />
 
 **DreamZero** 连接两条学习路线。沿 [LingBot-World](./LingBot-World-model) 学习视频预测，沿 π0.5 学习动作预测，再研究两者如何联合生成。
 
 ## 一、六类模型与 Stage 拓扑
 
-这是 nano 的学习分类。箭头表示能力之间的联系，具体接入进度见[开发路线图](./roadmap)。
+六类模型按计算方式归类。下表给出已有实现或候选拓扑，具体接入进度见[开发路线图](./roadmap)。
 
 | 类别 | 架构范式 | 图中代表模型 | `nano-vllm-omni` 对应 Stage 拓扑 | nano 学习目标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. 全模态语音/交互模型** | 多段 AR + 声码器 | Qwen-Omni、MiMo、StepFun、Mistral (Voxtral)、GLM (GLM-TTS) | `ARStage → ARStage → GenerationStage` | **`Qwen2.5-Omni-3B`**（已接入✅） |
+| **1. 全模态语音/交互模型** | 多段 AR + 声码器 | Qwen-Omni、MiMo、StepFun、Mistral (Voxtral)、GLM (GLM-TTS) | `ARStage → ARStage → GenStage` | **`Qwen2.5-Omni-3B`**（已接入✅） |
 | **2. 纯图像扩散模型** | DiT + VAE | FLUX.2-klein-4B、Qwen-Image、Z-Image-Turbo | `DiffusionStage` | [FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)（规划） |
-| **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（准备接入🚧） |
+| **3. 视频 & 音视频扩散模型** | 3D DiT + 3D VAE（+ Audio DiT） | Wan、LongCat-Video、MiniMax-H3 | `DiffusionStage (5D Latents)` | **`LingBot-Video-1.3B`**（模型适配中） |
 | **4. 统一理解+生成混合模型** | Unified AR + Diffusion / 3D | BAGEL、Hunyuan Image 3 / 3D、GLM-Image | `ARStage → DiffusionStage` | [BAGEL-7B-MoT](https://huggingface.co/ByteDance-Seed/BAGEL-7B-MoT)（规划） |
 | **5. AR-Diffusion** | Chunk 间自回归，Chunk 内扩散 | LingBot-World、Vidu-S3 | `CausalDiffusionStage` | [LingBot-World](./LingBot-World-model) / [Vidu-S3](./Vidu-S3/model) |
 | **6. VLA** | 视觉、语言与机器人状态 → 动作 | π0、π0.5、GR00T | π0.5 可参考单个 `DiffusionStage` | π0.5（规划） |
@@ -27,6 +57,8 @@ import ModelLandscape from './components/ModelLandscape.vue'
 
 ## 二、六类模型结构图与核心优化技术
 
+下文列出每类模型可采用的优化方向。多卡方案属于设计参考，当前单卡验证范围见 [Qwen 接入实战](./Qwen2.5-Omni-3B-practice)。
+
 ### 类别 1：全模态语音 / 音频交互模型（Multi-Stage AR + Vocoder）
 
 #### 模型结构图
@@ -36,10 +68,10 @@ import ModelLandscape from './components/ModelLandscape.vue'
 #### 核心优化技术
 - **单卡优化**：
   - **PagedKVCache + Prefix Caching**：Thinker 与 Talker 独立管理物理显存块，避免长对话与多模态输入产生显存碎片。
-  - **全链路 Async Chunk 流式重叠**：Thinker 每 Decode 出若干文本 token 就喂给 Talker，Talker 每产出 4/8/16 个音频码本就喂给 Token2Wav，将首包语音延迟（TTFP）压缩 5x–8x。
-  - **Chunk Ramp + Left Context**：首块用小窗口（4 token）极致压低首包延迟，后续放大到 16 token 提升吞吐，靠 `left_context` 消除块边界爆音。
+  - **全链路 Async Chunk 流式重叠**：Thinker 每 Decode 出若干文本 token 就喂给 Talker，Talker 每产出 4/8/16 个音频码本就喂给 Token2Wav，在一组 Colab L4 测试中将首包语音延迟从 23.86 秒降到 3.00 秒。
+  - **Chunk Ramp + Left Context**：首块用小窗口（4 token）降低首包延迟，后续放大到 16 token 提升吞吐，靠 `left_context` 减轻块边界不连续。
 - **多卡优化**：
-  - **Stage 级流水线并行（Pipeline Parallel）**：Thinker / Talker / Token2Wav 分别驻留不同 GPU，通过 SHM / NIXL / ZMQ Connector 异步传输，彻底消除单卡串行争抢。
+  - **Stage 级流水线并行（Pipeline Parallel）**：可将 Thinker 放在第一张卡，Talker 和 Token2Wav 放在第二张卡，测量跨卡传输与计算重叠的收益。
   - **AR 侧 Tensor Parallel (TP)**：大模型（如 Qwen3-Omni-30B）在 Thinker 内部做列/行切分。
 
 ---
@@ -150,81 +182,66 @@ flowchart TB
 
 ---
 
-## 三、原五类模型的代码量估算
+## 三、从单卡分块到双卡并行
 
-以下保留早期规划基线，未计入新增的 VLA 方向。
+分块、异步调度和双卡分别解决三个问题。以用户 A 正在听回答、用户 B 刚提交图片为例。
 
-估算时 `nano-vllm-omni` 全仓为 **24 个文件 / 2,966 行**。如果为前 5 类模型各接入 1 个高质量单卡代表，代码量增长非常可控，**完全不会像 `vLLM-Omni` 那样膨胀到 10 万+ 行**：
+| 能力 | 用户能观察到什么 | 框架需要解决什么 | 进度 |
+|---|---|---|---|
+| 阶段间分块 | A 可以提前听到第一段语音 | 下游何时可以消费上游的部分结果 | 单卡已验证 |
+| 异步请求调度 | B 可以中途加入，取消 A 不影响 B | 后台推进推理，按请求分发事件、判断完成并清理资源 | 规划中 |
+| 双卡阶段并行 | 生成 A 的音频时可以同时处理 B 的图片 | 分配设备、传输张量、同步依赖并重叠计算 | 规划中 |
 
-| 模块 | 当前行数 | 接入 5 类代表后的预估行数 | 增量说明 |
-| :--- | :---: | :---: | :--- |
-| **核心引擎底座** (`payload`, `config`, `connector`, `processor`, `orchestrator`, `stages/base`, `gen_stage`) | ~850 | ~1,100 | 新增 `CausalDiffusionStage`（跨块 KV Cache 扩展）、图像/动作字段支持 |
-| **AR 子系统** (`stages/ar/*`: PagedKVCache, BlockManager, Scheduler, Runner) | ~1,120 | ~1,300 | 补充 Hybrid Mask / 跨 Stage KV 导出接口（供第 4 类 BAGEL 使用） |
-| **Diffusion 通用积木** (`stages/diffusion_stage.py` + 通用 `offload` / `teacache` / `cfg_utils`) | ~120 | ~550 | 抽取 2D/3D/World 共用的 Offload 管理器、CFG 助手、简易 TeaCache |
-| **模型 1：`Qwen2.5-Omni-3B`**（全模态语音） | ~876 | ~876 | 已完成 ✅ |
-| **模型 2：纯图像扩散代表**（`FLUX.2-klein-4B`） | 0 | ~450 | 复用 `DiffusionStage`，实现 Latent Packing、DiT 和采样流程 |
-| **模型 3：`LingBot-Video-1.3B`**（3D 视频扩散） | 0 | ~600 | `pipeline.py` (~45) + `transformer.py` (~280) + `engine.py` (~260) |
-| **模型 4：统一 AR+Diffusion 代表**（`BAGEL-7B-MoT`） | 0 | ~700 | `ARStage → DiffusionStage` 桥接 Processor + MoT 适配层 |
-| **模型 5：世界模型代表**（如 `LingBot-World` / 因果块视频） | 0 | ~750 | 相机位姿注入 + 因果块 KV Cache 滚动循环 + 流式 VAE |
-| **单卡全量合计（不含多卡并行）** | **2,966** | **~6,300 行** | **大约膨胀为现在的 2.1 倍** |
-| *（可选）教学级多卡并行模块*（CFG-P + Ulysses SP + 跨进程 IPC Connector） | 0 | *+700 ~ 1,200* | 按需叠加，保持单文件可读 |
-| **最终全仓规模（含可选教学并行）** | **2,966** | **~7,000 – 7,500 行** | **比 PithTrain (~11K 行) 更紧凑，AI Agent 可一次性通读全仓！** |
+### 双卡部署如何验证？
 
-## 四、仿照 `mlc-ai/pith-train` 打造 Agent-Native 的 `nano-vllm-omni`
+```mermaid
+flowchart TB
+    O["Orchestrator · 调度就绪阶段"] --> W["StageWorker · 按设备执行"]
+    subgraph G0["GPU 0"]
+        T["Thinker · 请求 A"] --> B["Thinker · 请求 B"]
+    end
+    subgraph G1["GPU 1"]
+        A["Talker · 请求 A"] --> V["Token2Wav · 请求 A"]
+    end
+    W --> T
+    W --> A
+    T -->|"Connector · 跨卡传输"| A
+    B -.->|"可与音频生成重叠"| V
+    style O fill:#e4f3ed,color:#205440
+    style B fill:#e8edfa,color:#24385d
+    style V fill:#fff1d6,color:#795313
+```
 
-![nano-vllm-omni Agent-Native Overview](../assets/diagrams/nano_omni_agent_native.png)
+上图是目标部署。先在模型装配时指定每个阶段的设备，让 `Omni.generate()`、`stream()` 和模型专属 Request 保持稳定。再用两条并发请求检查 GPU 时间线，确认两张卡的计算区间确实重叠。仅看到两张卡都占用显存，只能证明权重已经分开放置。
 
-[mlc-ai/pith-train](https://github.com/mlc-ai/pith-train)（CMU / Tianqi Chen 团队，~11K 行 Python）提出的核心理念非常精准：**传统生产框架为了人类团队协作引入的插件系统、字符串注册表、深层继承和隐式魔法，恰恰是 AI Coding Agent 最难导航和最容易改坏的障碍。**
+比较单卡和双卡时，固定模型、输入、生成长度和并发数，记录首包语音延迟、吞吐量、每卡峰值显存和传输耗时。若瓶颈位于单个视频阶段内部，再评估按序列切分 Attention 的方案。
 
-好消息是：`nano-vllm-omni` 的核心架构与 `vLLM-Omni` 保持高度一致（`Orchestrator` + `Stage` + `Connector` + `Processor` + `Payload`），**我们完全不需要破坏这套核心抽象**，只需做以下 **6 项低侵入、高收益的 Agent-Native 改造**：
+## 四、Agent-Native 如何体现在代码里？
 
-### 1. 零隐式间接层 + 显式 Protocol 契约（保持与 vLLM-Omni 对齐）
-- **保留**：`BaseStage`、`BaseConnector`、`BaseStageInputProcessor`、`BasePagedDecoderBackend`、`StagePayload`、`Orchestrator` 与 `vLLM-Omni` 一一对应。
-- **坚持不引入**：绝不引入 `@register_model("...")` 字符串注册表、动态 `importlib` 反射或 Metaclass 魔法。所有模型在 `models/<model_name>/` 下显式导入、显式组合，Agent 通过静态跳转 100% 可追踪调用链。
-- **新增显式 Protocol**：在 `stages/diffusion_protocol.py` 中定义 `DiffusionTransformerProtocol` 和 `CausalDiffusionProtocol`（仿照 PithTrain 的 `LayerProtocol`），让新接入的图像/视频/世界模型一眼明确必须实现的输入输出张量契约。
+假设要为一个模型增加新的输入类型。开发者和 Agent 都可以沿以下路径定位改动，并逐层验证。
 
-### 2. 全局唯一、一搜即中的命名规范（One-Shot Greppable Naming）
-- 仿照 PithTrain 要求 `PretrainLMCfg` 而非裸 `Cfg`：
-  - 所有模型专属配置与请求对象使用唯一描述性名称（如 `Qwen25OmniRequest`、`LingBotVideoRequest`、`LingBotVideoTransformer3DModel`、`BagelPipelineConfig`），避免出现多个同名 `Config` / `Engine` / `Model`；
-  - 保证 Agent 任意一次 `grep` 都能精准定位所有引用，不会产生歧义。
+| 要回答的问题 | 从哪里开始 | 怎样验证 |
+|---|---|---|
+| 用户可以传什么？ | `models/<模型>/pipeline.py` 中带模型前缀的 Request | 构造最小输入，检查必填字段与默认值 |
+| 输入怎样进入模型？ | `pipeline.py` 的 `OmniPipeline` 协议和具体的 `prepare_request()` | 检查请求 ID、张量形状和设备 |
+| 数据如何跨阶段传递？ | `payload.py` 的显式键名、`processor.py` 和 `connector.py` | 检查分块顺序、结束标记与取消清理 |
+| 输出怎样交给用户？ | `entrypoints/omni.py` 与模型的 `build_result()` | 对照流式事件和完整结果，检查批量请求顺序 |
+| 通用层是否依赖了具体模型？ | `tests/test_import_layers.py` | 运行 AST 分层检查，保持显式导入与装配 |
 
-### 3. AST 自动架构边界护栏（`tests/test_import_layers.py`）
-- 仿照 PithTrain 最惊艳的工程实践之一：新增一个**纯 CPU、毫秒级运行的 AST 静态单测** `tests/test_import_layers.py`，用代码强制锁定分层依赖规则：
-  1. `config.py` / `payload.py` 只能依赖标准库和 `torch`；
-  2. `stages/` 禁止反向 `import nano_vllm_omni.models.*`（防止核心调度器被具体模型污染）；
-  3. `models/<A>/` 禁止跨模型 `import nano_vllm_omni.models.<B>`；
-  4. `orchestrator.py` 只能依赖抽象基类（`BaseStage` / `BaseConnector` / `BaseStageInputProcessor`）。
-- 这样任何 AI Agent 在新增第 2/3/4/5 类模型时，只要破坏了与 `vLLM-Omni` 对齐的分层边界，`pytest` 会立刻报错拦住。
+### 如何验证一次改动？
 
-### 4. 为仓库配备专属 `AGENTS.md` + 活的 Agent Skills（`.agents/skills/`）
-仿照 PithTrain 在仓库根目录直接交付 Agent 导航地图与可复用技能包：
-- **根目录 `AGENTS.md`**：写清仓库结构地图、单测命令、分层规则、以及 **`Testing Gotchas`（踩坑清单）**——比如我们已经踩过的真实坑：
-  - `transformers 5.x` 中 Thinker backbone 路径是 `thinker.model.language_model`；
-  - `token2wav` ODE 求解器必须保持 `float32`；
-  - `LingBot-Video` 的 `scale_shift_table` / `time_embedder` / `norm*` 在 BF16 下必须保持 `float32`。
-- **`.agents/skills/` 内置 5 个高频工作流技能**：
-  1. `add-new-omni-model`：按 5 大类模板（AR+Gen / 2D Diff / 3D Diff / AR+Diff / World）新增模型的标准化步骤与检查清单；
-  2. `validate-hf-parity`：将 `nano` 引擎输出与 HuggingFace / `vllm-omni` 参考实现做逐 token / 逐像素 / 音频波形数值对齐验证；
-  3. `benchmark-latency`：自动测量并对比 `TTFT`、`TTFP`、`E2EL`、`RTF` 和峰值显存，支持 `--base <git-ref>` 检测性能回退（超过 5% 自动 exit 1）；
-  4. `profile-stage-timeline`：导出每个 Stage 的 step 耗时与流式重叠时间线，定位瓶颈在 Thinker、Talker 还是 VAE；
-  5. `run-on-colab-gpu`：标准化通过 `colab ssh` 同步代码、缓存权重并运行端到端 GPU 验证的流程。
+```bash
+# 先检查模块依赖方向
+PYTHONPATH=. pytest -q tests/test_import_layers.py
 
-### 5. 统一任务入口与配置序列化（`SlottedDefault` 风格 + `benchmarks/`）
-- 所有 `Config` / `Request` 数据类支持 `.to_json_dict()`，方便实验日志与自动化评测脚本一键归档；
-- `examples/` 下的脚本提供统一的命令行参数风格（`--model-path`、`--seed`、`--benchmark-json`），让 Agent 可以无摩擦地批量跑回归与性能对比。
+# 仅开发版可运行以下统一入口和 Qwen 流水线测试
+PYTHONPATH=. pytest -q tests/test_omni_pipeline.py tests/test_qwen25_omni_pipeline.py
+```
 
-### 6. 迷你权重合成测试（Synthetic Tiny-Weight Testing）
-- 每个新模型都配套一个**纯 CPU 3 秒内可跑完的迷你权重单测**（如 `depth=2, hidden_size=64`），验证完整 `Stage → Connector → Processor → Orchestrator` 数据流与张量维度；
-- 让 Agent 在没有 GPU 的本地开发机上也能 100% 验证逻辑正确性，再推送到 Colab / 5090 做真权重校验。
+CPU 测试覆盖调度、数据转换和清理逻辑。涉及权重、精度或设备的改动，还需要用 GPU 真权重对照文本 Token、音频码、波形误差与运行耗时。可通过 `orchestrator.trace_summary()` 定位耗时较长的阶段。
 
----
+### 怎样保持核心代码可读？
 
-### 总结对比：改造前 vs Agent-Native 改造后
+长期目标是用**约 5,000 行通用 Python 代码**覆盖多阶段执行、异步调度和单机双卡并行。统计范围包含入口、编排、传输、通用 Stage 与并行模块，排除空行、独立注释和文档字符串。模型适配、测试和示例单独统计。新增模型时优先在模型目录完成装配，遇到多个模型共享的执行需求再扩展通用层。
 
-| 维度 | 当前 `nano-vllm-omni` | Agent-Native `nano-vllm-omni` |
-| :--- | :--- | :--- |
-| **核心引擎抽象** | `Orchestrator` + `Stage` + `Connector` + `Processor`（对齐 `vLLM-Omni`） | **完全保持一致**，零破坏性重写 |
-| **代码规模** | ~2,966 行（仅第 1 类） | ~6,300–7,500 行（覆盖前 5 类 + 可选教学并行） |
-| **架构约束** | 靠人工文档约定 | **`tests/test_import_layers.py` AST 强制守护** |
-| **Agent 协作** | 靠对话临时说明上下文 | **仓库自带 `AGENTS.md` + `.agents/skills/` 标准化技能** |
-| **验证闭环** | 手动跑 `pytest` + 手动看日志 | **迷你权重 CPU 闭环 + `--base` 性能回退门禁 + HF 数值对齐** |
+继续阅读 [用户接口设计](./architecture)、[请求生命周期](./review) 和 [开发路线图](./roadmap)。
