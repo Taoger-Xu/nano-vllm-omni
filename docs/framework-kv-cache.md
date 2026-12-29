@@ -59,4 +59,4 @@ python -m pytest -q tests/test_kv_cache.py tests/test_ar_stage.py
 
 上一篇 · [08 · ModelRunner 与模型执行](./framework-runner)
 
-下一篇 · [10 · Engine Loop 与异步运行时（设计）](./framework-runtime)
+下一篇 · [10 · Engine Loop 与异步运行时](./framework-runtime)

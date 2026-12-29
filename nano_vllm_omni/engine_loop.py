@@ -137,6 +137,14 @@ class EngineLoop(Generic[Req, Res]):
             flag.set()
             self._commands.put(AbortRequest(req_id))
 
+    async def abort_and_wait(self, req_id: str) -> None:
+        """等待调用时对应的请求结束，避免轮询或误等复用相同 ID 的后续请求。"""
+        self._check_loop()
+        client = self._clients.get(req_id)
+        if client is not None:
+            self.abort(req_id)
+            await client.wait_terminal()
+
     async def shutdown(self) -> None:
         """停止接入并唤醒后台线程。等待期间应用循环仍可处理最后的分发回调。"""
         if self.state is EngineState.STOPPED:

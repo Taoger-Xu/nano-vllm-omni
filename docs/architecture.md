@@ -12,7 +12,7 @@ description: 从加载模型到获取结果，推导 Omni、模型专属请求�
 [第一部分 · 接口设计动机](#_1-设计目标与非目标) ｜ [第二部分 · 用户接口设计](#pipeline) ｜ [第三部分 · 内部实现机制](#_2-系统分层与核心抽象)
 
 ::: tip 阅读示例
-同步入口 `Omni` 已支持 Qwen2.5-Omni。AsyncOmni 与视频 Pipeline 是设计示例。实际调用见[第 5 章的 Qwen 示例](#核心目标-保留-vllm-omni-的灵魂)。
+同步入口 `Omni` 已支持 Qwen2.5-Omni。[AsyncOmni](./user-interface-async) 已支持异步调用，视频 Pipeline 仍是设计示例。实际调用见[第 5 章的 Qwen 示例](#核心目标-保留-vllm-omni-的灵魂)。
 :::
 
 ## 1. 从第一性原理理解用户接口 {#_1-设计目标与非目标}

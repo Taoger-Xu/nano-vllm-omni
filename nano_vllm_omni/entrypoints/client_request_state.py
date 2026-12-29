@@ -20,6 +20,7 @@ class ClientRequestState:
         self.submitted_at = perf_counter()
         self._loop = asyncio.get_running_loop()
         self._queue: asyncio.Queue[OutputMessage] = asyncio.Queue(maxsize=max_outputs + 1)
+        self._terminal = asyncio.Event()
         self._reading = False
         self._exhausted = False
         self._status: RequestStatus | None = None
@@ -42,11 +43,19 @@ class ClientRequestState:
             return
         if not message.is_terminal and self._queue.qsize() >= self._queue.maxsize - 1:
             self._status = RequestStatus.FAILED
+            self._terminal.set()
             error = asyncio.QueueFull(f"请求 {self.req_id} 的输出队列已满")
             self._queue.put_nowait(OutputMessage(self.req_id, status=self._status, error=error))
             raise asyncio.QueueFull(self.req_id)
         self._queue.put_nowait(message)
         self._status = message.status
+        if message.is_terminal:
+            self._terminal.set()
+
+    async def wait_terminal(self) -> None:
+        """等待终态交付，不与输出迭代器竞争队列中的事件。"""
+        self._check_loop()
+        await self._terminal.wait()
 
     async def outputs(self) -> AsyncIterator[OmniOutput]:
         """按顺序读出数据，正常结束时停止，取消或失败时唤醒并抛出对应异常。"""

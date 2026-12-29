@@ -281,7 +281,7 @@ def has_pending(self) -> bool:
     )
 ```
 
-这个方法回答整个系统是否还有工作。多请求并发时，A 可能已完成而 B 仍在生成。异步入口还需要独立判断每条请求的终态。
+这个方法回答整个系统是否还有工作。多请求并发时，A 可能已完成而 B 仍在生成。异步入口通过 `OutputMessage` 独立接收每条请求的终态。
 
 ### 7.2 如何取消请求？
 
@@ -345,7 +345,7 @@ def run_until_complete(self) -> Iterator[OmniOutput]:
 
 ## 本部分阅读路线
 
-第 1～9 章对照已有实现。第 10～12 章从单卡同步实现出发，讨论尚待实现的设计。
+第 1～10 章对照已有实现。第 11～12 章从单卡同步实现出发，讨论尚待实现的设计。
 
 | 章节 | 要回答的问题 |
 |---|---|
@@ -358,7 +358,7 @@ def run_until_complete(self) -> Iterator[OmniOutput]:
 | [07 · Scheduler 与连续批处理](./framework-scheduler) | 新请求如何加入下一轮计算？ |
 | [08 · ModelRunner 与模型执行](./framework-runner) | 一批变长序列如何得到各自的下一个 Token？ |
 | [09 · KV Cache 与显存管理](./framework-kv-cache) | 900 MiB 能容纳多少个 KV 块？ |
-| [10 · Engine Loop 与异步运行时（设计）](./framework-runtime) | 用户暂停读取时谁继续推进推理？ |
+| [10 · Engine Loop 与异步运行时](./framework-runtime) | 用户暂停读取时谁继续推进推理？ |
 | [11 · StageWorker 与物理执行（设计）](./framework-worker) | 阶段逻辑和设备资源怎样分工？ |
 | [12 · 双卡流水线并行（设计）](./framework-parallel) | 如何验证两张 GPU 的计算真的重叠？ |
 

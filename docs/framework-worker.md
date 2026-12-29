@@ -52,6 +52,6 @@ flowchart TB
 
 ---
 
-上一篇 · [10 · Engine Loop 与异步运行时（设计）](./framework-runtime)
+上一篇 · [10 · Engine Loop 与异步运行时](./framework-runtime)
 
 下一篇 · [12 · 双卡流水线并行（设计）](./framework-parallel)

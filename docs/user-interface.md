@@ -138,7 +138,7 @@ print(result.fps)
 这两类接口分别承担以下职责。
 
 - **Model-Specific Interface（模型专属接口）** 由具体模型定义。Pipeline 负责加载权重和装配推理阶段，Request 描述输入参数，Result 描述完整结果。
-- **Model-Agnostic Interface（模型无关接口）** 由框架统一提供。开发版的 `Omni` 负责同步推理，`stream(request)` 逐个交付 `OmniOutput` 事件。规划中的 `AsyncOmni` 将提供异步推理和独立的请求生命周期管理。
+- **Model-Agnostic Interface（模型无关接口）** 由框架统一提供。开发版的 `Omni` 负责同步推理，`stream(request)` 逐个交付 `OmniOutput` 事件。`AsyncOmni` 提供异步推理和独立的请求生命周期管理。
 
 接入新模型时，开发者定义对应的 Pipeline、Request 和 Result，并通过 [**`OmniPipeline` 协议**](./architecture#protocol) 提供已装配的编排器、请求转换和结果聚合逻辑，就能复用现有的推理入口。模型能否逐块输出、每块包含多少数据，取决于具体流水线的实现。
 
@@ -180,7 +180,7 @@ flowchart TB
 | 实时交互服务 | 异步流式推理 | `async for` |
 | 用户中途断开 | 异步取消请求 | `abort()` |
 
-接下来分别介绍这七种推理方式，以及它们背后的接口设计。前三种使用开发版同步入口，后四种展示规划中的异步接口。
+接下来分别介绍这七种推理方式，以及它们背后的接口设计。前三种使用开发版同步入口，后四种使用异步入口。
 
 ### 2.1 同步单请求推理
 
@@ -228,10 +228,10 @@ for output in omni.stream(request):
 
 文字结束后仍可能有音频到达，应继续读取直到迭代结束。若只想试听第一块，见[提前关闭输出流](./user-interface-sync#_3-怎样拿到第一块音频就停止)。
 
-### 2.4 异步推理（规划中）
+### 2.4 异步推理
 
-::: info 以下四个示例均为接口设计
-开发版尚未提供 `AsyncOmni`。示例复用上面的 `pipeline`、`request` 和 `requests`，每段展示一种独立用法。请在支持顶层 `await` 的 Notebook 中阅读这些调用，写成 Python 脚本时将异步调用放入 `async def main()`，再用 `asyncio.run(main())` 启动。
+::: info 异步示例的运行方式
+先导入 `asyncio` 和 `AsyncOmni`。示例复用上面的 `pipeline`、`request` 和 `requests`，每段展示一种独立用法。请在支持顶层 `await` 的 Notebook 中阅读这些调用，写成 Python 脚本时将异步调用放入 `async def main()`，再用 `asyncio.run(main())` 启动。
 :::
 
 如果应用还要接收其他游客的消息，等待完整回答时可以用 `await` 让出事件循环。返回值与同步 `generate()` 相同，仍可读取文字、波形和采样率。
@@ -245,7 +245,7 @@ async with AsyncOmni(pipeline) as async_omni:
     print(result.text, result.audio.shape, result.sample_rate)
 ```
 
-### 2.5 异步并发推理（规划中）
+### 2.5 异步并发推理
 
 把杭州、北京、上海看作三位游客分别发来的请求。每条请求都可以单独提交，这里用 `asyncio.gather()` 一起等待三个结果。
 
@@ -264,7 +264,7 @@ async with AsyncOmni(pipeline) as async_omni:
 
 `gather()` 管理应用中的并发等待。底层调度器决定哪些请求可以合并计算。若每位游客都要尽早收到回答，可以让各自的处理函数独立等待，无需等三条请求全部完成。
 
-### 2.6 异步流式推理（规划中）
+### 2.6 异步流式推理
 
 希望生成一块就向客户端发送一块时，用 `async for` 读取事件。等待下一块期间，应用仍可以处理其他连接。
 
@@ -274,7 +274,7 @@ async with AsyncOmni(pipeline) as async_omni:
         print(output.req_id, output.modality, output.chunk_idx)
 ```
 
-### 2.7 异步取消请求（规划中）
+### 2.7 异步取消请求
 
 游客关闭页面时，服务需要知道该停止哪一条请求。提交时指定唯一的 `req_id`，断开时用同一个 ID 调用 `abort()`。下面用一秒延时模拟断开，并等待原任务退出。
 
@@ -293,7 +293,7 @@ async with AsyncOmni(pipeline) as async_omni:
         print("已取消杭州导览")
 ```
 
-这里假设被取消的任务以 `CancelledError` 通知调用方，具体行为待实现时确定。在线服务通常在启动时创建一次异步入口，游客离开时仅取消对应请求，服务退出时才关闭整个入口。
+取消生效时，等待中的任务会收到 `asyncio.CancelledError`。如果计算已经完成，原结果仍然有效。在线服务通常在启动时创建一次异步入口，游客离开时仅取消对应请求，服务退出时才关闭整个入口。
 
 **从七种用法可以得到一条设计原则：模型决定输入和结果的类型，应用决定如何等待、何时接收结果。** 从离线录制切换到在线导览，可以复用模型装配和请求类型。需要完整回答时用 `generate()`，需要增量事件时用 `stream()`，是否使用异步入口则取决于等待期间还要处理哪些工作。
 
@@ -483,7 +483,7 @@ for output in omni.stream(request):
 | 调用方式 | 获取完整结果 | 逐事件交付 |
 |---|---|---|
 | 同步 `Omni` | `omni.generate(request)` | `for event in omni.stream(request)` |
-| 异步 `AsyncOmni`（规划中） | `await omni.generate(request)` | `async for event in omni.stream(request)` |
+| 异步 `AsyncOmni` | `await omni.generate(request)` | `async for event in omni.stream(request)` |
 
 读到这里，可以再问一个问题。用户每取一次结果，模型就恰好计算一次吗？第二篇将用[两个请求、三轮调度和六个事件](./user-interface-sync#step-and-yield)逐次验证。
 
@@ -527,7 +527,7 @@ flowchart TB
 | Request Lifecycle | 跟踪一位游客的回答，处理完成、取消或失败 | 从提交到该请求结束 |
 | Engine Lifecycle | 启动后台循环，关闭时清理仍在等待的工作 | 从服务启动到退出 |
 
-这六项描述职责。写一个单次推理脚本，用到的具体类型只有 `Qwen25OmniPipeline`、`Qwen25OmniRequest`、`Omni` 和返回的 `Qwen25OmniResult`。后台循环与 `AsyncOmni` 属于规划中的在线接口。
+这六项描述职责。写一个单次推理脚本，用到的具体类型只有 `Qwen25OmniPipeline`、`Qwen25OmniRequest`、`Omni` 和返回的 `Qwen25OmniResult`。在线调用由 `AsyncOmni` 启动后台循环。
 
 ## 5. 为什么要显式写出 Pipeline 和 Request？
 
@@ -553,5 +553,5 @@ flowchart TB
 | 我现在要做什么 | 对应入口 | 阅读 |
 |---|---|---|
 | 保存一段语音、批量生成城市介绍、边生成边播放 | 开发版 `Omni` | [第 2 篇 · 同步推理](./user-interface-sync) |
-| 同时接待多位游客，允许某一位中途退出 | 规划中的 `AsyncOmni` | [第 3 篇 · 异步请求生命周期](./user-interface-async) |
+| 同时接待多位游客，允许某一位中途退出 | `AsyncOmni` | [第 3 篇 · 异步请求生命周期](./user-interface-async) |
 | 让新模型也能用同一个入口 | `OmniPipeline` 协议 | [第 4 篇 · 契约与内部实现](./architecture#protocol) |

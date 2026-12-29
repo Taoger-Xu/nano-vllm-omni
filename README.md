@@ -29,7 +29,7 @@
 
 框架保留 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 的 Stage、Orchestrator、Connector 和阶段输入转换等核心抽象。模型通过 Python 类型显式装配，开发者和 AI Agent 可以从调用入口追到计算代码，再用对应测试验证修改。
 
-> **当前进度**　同步单请求、批量生成、流式文字与音频已接入。`AsyncOmni` 仍处于接口设计阶段，单机双卡阶段并行是后续目标。通用核心的长期预算约为 5,000 行 Python，模型适配、测试和示例单独统计。
+> **当前进度**　同步单请求、批量生成、流式文字与音频已接入。`AsyncOmni` 已通过 CPU 并发、流式与取消测试，真实 GPU 异步推理待验证，单机双卡阶段并行是后续目标。通用核心的长期预算约为 5,000 行 Python，模型适配、测试和示例单独统计。
 
 ## 🧭 从哪里开始？
 
@@ -60,12 +60,12 @@
 |---|---|---|
 | [01 · 使用示例与核心抽象](docs/user-interface.md) | 换一个模型，哪些用户代码可以复用？ | [运行示例](examples/run_qwen25_omni.py) |
 | [02 · Omni 与同步推理](docs/user-interface-sync.md) | `next()`、`step()` 和 `yield` 如何协作？ | [同步入口](nano_vllm_omni/entrypoints/omni.py) · [测试](tests/test_omni_pipeline.py) |
-| [03 · AsyncOmni 与请求生命周期](docs/user-interface-async.md) | 用户如何独立加入、接收结果和取消？ | 设计提案，尚未实现 |
+| [03 · AsyncOmni 与请求生命周期](docs/user-interface-async.md) | 用户如何独立加入、接收结果和取消？ | [异步入口](nano_vllm_omni/entrypoints/async_omni.py) · [CPU 测试](tests/test_async_omni.py) |
 | [04 · Pipeline 契约与内部实现](docs/architecture.md) | Protocol 怎样关联模型与请求、结果类型？ | [Pipeline 协议](nano_vllm_omni/pipeline.py) |
 
 ### 三、推理框架层设计
 
-第 1～9 章沿源码追踪一次语音生成。第 10～12 章讨论异步调度与双卡执行的设计，源码列指向当前实现。
+第 1～10 章沿源码追踪推理与异步调度。第 11～12 章讨论物理执行与双卡并行设计。
 
 | 章节 | 核心问题 | 源码与实验 |
 |---|---|---|
@@ -78,7 +78,7 @@
 | [07 · Scheduler 与连续批处理](docs/framework-scheduler.md) | 新请求如何加入下一轮计算？ | [stages/ar/scheduler.py](nano_vllm_omni/stages/ar/scheduler.py) · [tests/test_ar_stage.py](tests/test_ar_stage.py) |
 | [08 · ModelRunner 与模型执行](docs/framework-runner.md) | 一批变长序列如何得到各自的下一个 Token？ | [stages/ar/model_runner.py](nano_vllm_omni/stages/ar/model_runner.py) · [stages/ar/ar_stage.py](nano_vllm_omni/stages/ar/ar_stage.py) |
 | [09 · KV Cache 与显存管理](docs/framework-kv-cache.md) | 900 MiB 能容纳多少个 KV 块？ | [stages/ar/kv_cache.py](nano_vllm_omni/stages/ar/kv_cache.py) · [stages/ar/block_manager.py](nano_vllm_omni/stages/ar/block_manager.py) |
-| [10 · Engine Loop 与异步运行时（设计）](docs/framework-runtime.md) | 用户暂停读取时谁继续推进推理？ | [entrypoints/omni.py](nano_vllm_omni/entrypoints/omni.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
+| [10 · Engine Loop 与异步运行时](docs/framework-runtime.md) | 用户暂停读取时谁继续推进推理？ | [engine_loop.py](nano_vllm_omni/engine_loop.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
 | [11 · StageWorker 与物理执行（设计）](docs/framework-worker.md) | 阶段逻辑和设备资源怎样分工？ | [stages/base.py](nano_vllm_omni/stages/base.py) · [stages/ar/ar_stage.py](nano_vllm_omni/stages/ar/ar_stage.py) |
 | [12 · 双卡流水线并行（设计）](docs/framework-parallel.md) | 如何验证两张 GPU 的计算真的重叠？ | [connector.py](nano_vllm_omni/connector.py) · [orchestrator.py](nano_vllm_omni/orchestrator.py) |
 
@@ -171,7 +171,7 @@ flowchart TB
     style V fill:#fff1d6,color:#795313
 ```
 
-`Connector` 传递阶段间的数据，`StageInputProcessor` 将上游输出转换成下游输入。开启 `--async-chunk` 后，下游可以提前消费已生成的块。此时仍由同步入口驱动推理，在线多用户调度由规划中的 `AsyncOmni` 负责。
+`Connector` 传递阶段间的数据，`StageInputProcessor` 将上游输出转换成下游输入。开启 `--async-chunk` 后，下游可以提前消费已生成的块。此时仍由同步入口驱动推理，在线多用户调度由 `AsyncOmni` 负责。
 
 ## 六类模型如何复用框架？
 
@@ -220,7 +220,7 @@ docs/                  VitePress 教程
 
 **没有 GPU 可以学到哪一步？** 前三部分的生成器、编排、分块和缓存容量实验都可以在 CPU 上完成。推理延迟与音频质量需要真权重和相应硬件验证。
 
-**`--async-chunk` 等于异步服务吗？** 它控制相邻阶段何时交换数据。`Omni.stream()` 决定应用何时得到事件。规划中的 `AsyncOmni` 还需要管理多个请求的独立提交、取消和交付。
+**`--async-chunk` 等于异步服务吗？** 它控制相邻阶段何时交换数据。`Omni.stream()` 决定应用何时得到事件。`AsyncOmni` 管理多个请求的独立提交、取消和交付。
 
 **如何判断模型是否已经可以直接运行？** 先看六类模型的进度表，再看是否有对应的加载示例和真权重验证。单个算子或 Stage 的测试通过只说明该部分已验证。
 

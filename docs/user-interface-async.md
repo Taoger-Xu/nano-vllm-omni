@@ -5,9 +5,9 @@ pageClass: model-guide
 
 [用户接口设计](./user-interface) · 第 3 篇
 
-::: info 设计提案
-本篇描述计划中的 Python 接口与行为约定。当前开发版已实现 [同步 Omni](./user-interface-sync)，尚未提供 `AsyncOmni`。
-:::
+源码定位 · [AsyncOmni](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/entrypoints/async_omni.py) · [EngineLoop](./framework-runtime) · [CPU 测试](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/tests/test_async_omni.py)
+
+`AsyncOmni` 与[同步入口](./user-interface-sync)复用同一套 Pipeline 协议。异步入口运行期间独占编排器。以下接口已通过 CPU 测试，真实 GPU 异步推理待验证。
 
 ## 1. 为什么需要后台推理循环？
 
@@ -62,7 +62,7 @@ flowchart TB
     Q["请求进入队列"] --> R["运行中"]
     R --> T["文字输出完成"]
     R --> A["音频输出完成"]
-    T --> F{"本次所需输出均已完成？"}
+    T --> F{"必要阶段均完成且无在途输入？"}
     A --> F
     F -->|"是"| D["完成并通知消费者"]
     F -->|"否"| W["等待其余输出"]
@@ -87,8 +87,24 @@ await omni.abort("tour-a")
 | 操作 | 作用范围 | 需要保证的行为 |
 |---|---|---|
 | `abort("tour-a")` | A 的请求 | 停止后续调度、释放该请求状态、唤醒等待者，B 继续运行 |
-| `close()` 或退出 `async with` | 整个异步入口 | 停止接收新请求，处理未完成请求，等待后台任务退出 |
+| `await omni.shutdown()` 或退出 `async with` | 整个异步入口 | 停止接收新请求，处理未完成请求，等待后台任务退出 |
 
-请求 ID 在存活期间必须唯一。正在执行的 GPU 计算可能需要先完成当前一步，取消应阻止后续步骤和过期结果交付。关闭服务时，所有等待者都需要收到明确的终止信号。
+省略 `req_id` 时入口会生成唯一 ID。显式 ID 在请求存活期间必须唯一。`await omni.abort(req_id)` 等待终态通知，取消生效后消费者收到 `asyncio.CancelledError`。当前计算步可能先执行完毕，已完成的请求保留结果。
+
+## 5. 只读第一块时，如何提前关闭流？
+
+`stream()` 在首次迭代时提交。提前退出请使用 `aclosing`，保证离开代码块时关闭生成器并取消尚未完成的计算。
+
+```python
+from contextlib import aclosing
+
+async with AsyncOmni(pipeline) as omni:
+    async with aclosing(omni.stream(request)) as events:
+        async for event in events:
+            if event.modality == "audio":
+                break
+```
+
+也可以显式调用 `await omni.start()`，并在 `finally` 中执行 `await omni.shutdown()`。关闭后需要创建新实例。默认允许 256 个在途请求，每条请求最多缓冲 64 个数据事件，分别由 `max_requests` 和 `max_outputs` 控制。超过容量会抛出 `asyncio.QueueFull`。
 
 同步和异步入口都要调用同一套模型转换逻辑。继续阅读 [第 4 篇 · Pipeline 契约与内部实现](./architecture#protocol)。

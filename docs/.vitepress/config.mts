@@ -10,7 +10,7 @@ const frameworkGuides = [
   { text: '07 · Scheduler 与连续批处理', link: '/framework-scheduler' },
   { text: '08 · ModelRunner 与模型执行', link: '/framework-runner' },
   { text: '09 · KV Cache 与显存管理', link: '/framework-kv-cache' },
-  { text: '10 · Engine Loop 与异步运行时（设计）', link: '/framework-runtime' },
+  { text: '10 · Engine Loop 与异步运行时', link: '/framework-runtime' },
   { text: '11 · StageWorker 与物理执行（设计）', link: '/framework-worker' },
   { text: '12 · 双卡流水线并行（设计）', link: '/framework-parallel' },
 ]

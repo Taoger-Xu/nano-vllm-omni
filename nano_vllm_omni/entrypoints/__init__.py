@@ -2,5 +2,6 @@
 
 from nano_vllm_omni.entrypoints.client_request_state import ClientRequestState, dispatch_messages
 from nano_vllm_omni.entrypoints.omni import Omni
+from nano_vllm_omni.entrypoints.async_omni import AsyncOmni
 
-__all__ = ["ClientRequestState", "Omni", "dispatch_messages"]
+__all__ = ["AsyncOmni", "ClientRequestState", "Omni", "dispatch_messages"]
