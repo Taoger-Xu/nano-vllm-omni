@@ -4,7 +4,8 @@ import pytest
 
 from nano_vllm_omni import (
     GenStage, Orchestrator, OrchestratorRequestState, PipelineConfig,
-    RequestStatus, StageConfig, StageExecutionType, StageOutput, StagePayload, TokenChunkRampProcessor,
+    OmniOutput, OutputMessage, RequestStatus, StageConfig, StageExecutionType,
+    StageOutput, StagePayload, TokenChunkRampProcessor,
 )
 
 
@@ -190,3 +191,162 @@ def test_early_downstream_finish_does_not_restart(monkeypatch):
     assert [o.modality for o in orch.step()] == ["audio", "text"]
     assert state.status is RequestStatus.FINISHED
     assert not orch.has_pending()
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"status": RequestStatus.WAITING},
+    {"status": RequestStatus.RUNNING},
+    {"status": RequestStatus.FAILED},
+    {"status": RequestStatus.FINISHED, "error": ValueError()},
+    {"status": RequestStatus.ABORTED, "error": ValueError()},
+    {"output": OmniOutput("B", "text")},
+    {"output": OmniOutput("A", "text"), "status": RequestStatus.FINISHED},
+    {"output": OmniOutput("A", "text"), "error": ValueError()},
+])
+def test_invalid_output_messages(fields):
+    with pytest.raises(ValueError):
+        OutputMessage("A", **fields)
+
+
+def test_last_chunk_precedes_request_terminal():
+    orch = pipeline(chunks=True)
+    with orch.capture_messages():
+        submit(orch, tokens=(1, 2, 3))
+        outputs = list(orch.run_until_complete())
+        messages = orch.drain_messages()
+        assert [m.output for m in messages[:-1]] == outputs
+        assert [m.output.modality for m in messages[:-1]] == ["text", "audio", "audio", "audio"]
+        assert messages[0].output.finished and not messages[0].is_terminal
+        assert messages[-2].output.finished and not messages[-2].is_terminal
+        assert messages[-1] == OutputMessage("A", status=RequestStatus.FINISHED)
+        assert messages[-1].is_terminal
+        orch.abort("A")
+        assert orch.drain_messages() == []
+
+
+def test_messages_independent_completion_and_id_reuse():
+    orch = pipeline()
+    with orch.capture_messages():
+        submit(orch)
+        submit(orch, "B")
+        orch.step()
+        assert all(not m.is_terminal for m in orch.drain_messages())
+        orch.step()
+        assert orch.has_pending()
+        orch.abort("B")
+        orch.abort("B")
+        submit(orch, "B")
+        list(orch.run_until_complete())
+        assert [(m.req_id, m.status) for m in orch.drain_messages()] == [
+            ("A", None), ("A", RequestStatus.FINISHED), ("B", RequestStatus.ABORTED),
+            ("B", None), ("B", None), ("B", RequestStatus.FINISHED),
+        ]
+
+
+def test_completion_without_visible_output():
+    config = StageConfig(0, "silent", StageExecutionType.GENERATION)
+    orch = Orchestrator(PipelineConfig("", "test", (config,), device="cpu"),
+                        {0: GenStage(config, lambda batch: batch)})
+    with orch.capture_messages():
+        submit(orch)
+        assert orch.step() == []
+        assert orch.drain_messages() == [OutputMessage("A", status=RequestStatus.FINISHED)]
+
+
+def test_failed_submission_and_duplicate_id(monkeypatch):
+    orch = pipeline(two_entries=True)
+    with orch.capture_messages():
+        submit(orch)
+        with pytest.raises(ValueError, match="重复"):
+            submit(orch)
+        assert orch.drain_messages() == []
+
+        def reject(payload):
+            raise ValueError("拒绝准入")
+
+        monkeypatch.setattr(orch.stages[1], "add_request", reject)
+        with pytest.raises(ValueError) as exc:
+            submit(orch, "B")
+        assert orch.drain_messages() == [OutputMessage("B", status=RequestStatus.FAILED, error=exc.value)]
+        orch.abort("A")
+        assert orch.drain_messages() == [OutputMessage("A", status=RequestStatus.ABORTED)]
+
+
+def test_shared_failure_preserves_original_error(monkeypatch):
+    orch = pipeline()
+
+    def fail(batch):
+        raise ValueError("执行失败")
+
+    def cleanup(req_id):
+        raise RuntimeError("清理失败")
+
+    with orch.capture_messages():
+        submit(orch)
+        submit(orch, "B")
+        monkeypatch.setattr(orch.stages[0], "decode_fn", fail)
+        monkeypatch.setattr(orch.stages[1], "abort", cleanup)
+        with pytest.raises(ValueError, match="执行失败") as exc:
+            orch.step()
+        messages = orch.drain_messages()
+        assert sorted(m.req_id for m in messages) == ["A", "B"]
+        assert all(m.status is RequestStatus.FAILED and m.error is exc.value for m in messages)
+        assert not orch.has_pending()
+
+
+def test_capture_is_exclusive_and_scoped():
+    orch = pipeline()
+    submit(orch)
+    list(orch.run_until_complete())
+    with orch.capture_messages():
+        assert orch.drain_messages() == []
+        with pytest.raises(RuntimeError):
+            with orch.capture_messages():
+                pytest.fail("不应允许多个消费者")
+        submit(orch)
+        orch.abort("A")
+    with pytest.raises(RuntimeError):
+        orch.drain_messages()
+    with orch.capture_messages():
+        assert orch.drain_messages() == []
+
+
+def test_isolated_failure_only_notifies_affected_consumer(monkeypatch):
+    orch = pipeline()
+    stage = orch.stages[1]
+
+    def fail(batch):
+        stage.failed_req_id = batch[0].req_id
+        raise ValueError("单请求执行失败")
+
+    with orch.capture_messages():
+        submit(orch)
+        submit(orch, "B")
+        orch.step()
+        orch.drain_messages()
+        with monkeypatch.context() as patch:
+            patch.setattr(stage, "decode_fn", fail)
+            with pytest.raises(ValueError) as exc:
+                orch.step()
+        assert orch.drain_messages() == [OutputMessage("A", status=RequestStatus.FAILED, error=exc.value)]
+        output, = orch.step()
+        assert orch.drain_messages() == [
+            OutputMessage("B", output=output), OutputMessage("B", status=RequestStatus.FINISHED),
+        ]
+
+
+def test_abort_cleanup_failure_is_not_reported_as_success(monkeypatch):
+    orch = pipeline()
+
+    def fail(req_id):
+        raise RuntimeError("清理失败")
+
+    with orch.capture_messages():
+        state = submit(orch)
+        monkeypatch.setattr(orch.processors[0, 1], "cleanup", fail)
+        with pytest.raises(RuntimeError, match="清理失败") as exc:
+            orch.abort("A")
+        orch.abort("A")
+        assert state.status is RequestStatus.FAILED
+        assert orch.drain_messages() == [OutputMessage("A", status=RequestStatus.FAILED, error=exc.value)]

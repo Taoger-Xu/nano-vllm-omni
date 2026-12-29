@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from time import perf_counter
 
+from nano_vllm_omni.payload import OmniOutput
+
 
 class RequestStatus(Enum):
     """请求从注册、执行到终止的生命周期。"""
@@ -49,3 +51,29 @@ class OrchestratorRequestState:
             and not self.active_stage_ids
             and self.pending_transfers == 0
         )
+
+
+@dataclass(frozen=True, slots=True)
+class OutputMessage:
+    """单条增量数据或请求终态。阶段的 finished 标志不能终止整条请求。"""
+
+    req_id: str
+    output: OmniOutput | None = None
+    status: RequestStatus | None = None
+    error: Exception | None = None
+
+    def __post_init__(self) -> None:
+        if self.output is not None:
+            if self.status is not None or self.error is not None:
+                raise ValueError("增量输出不能同时携带终态或异常")
+            if self.output.req_id != self.req_id:
+                raise ValueError("消息与输出的请求 ID 不一致")
+        elif self.status is RequestStatus.FAILED:
+            if not isinstance(self.error, Exception):
+                raise ValueError("失败消息必须携带异常")
+        elif self.status not in (RequestStatus.FINISHED, RequestStatus.ABORTED) or self.error is not None:
+            raise ValueError("无输出的消息必须是合法的请求终态")
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status is not None

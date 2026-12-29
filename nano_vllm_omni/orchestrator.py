@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import time
 from typing import Any
@@ -17,7 +18,7 @@ from nano_vllm_omni.payload import (
     StagePayload,
 )
 from nano_vllm_omni.processor import BaseStageInputProcessor, PassthroughProcessor
-from nano_vllm_omni.request import OrchestratorRequestState, RequestStatus
+from nano_vllm_omni.request import OrchestratorRequestState, OutputMessage, RequestStatus
 from nano_vllm_omni.stages.base import BaseStage
 
 
@@ -82,6 +83,7 @@ class Orchestrator:
         self._required_stage_ids = frozenset(stages)
         self._final_output_stage_ids = frozenset(s.stage_id for s in pipeline_config.stages if s.final_output)
         self._requests: dict[str, OrchestratorRequestState] = {}
+        self._messages: list[OutputMessage] | None = None
         self.stage_traces: dict[int, StageTrace] = {
             s.stage_id: StageTrace(stage_id=s.stage_id, model_stage=s.model_stage)
             for s in pipeline_config.stages
@@ -100,6 +102,33 @@ class Orchestrator:
             sid: self.stage_traces[sid].to_json_dict()
             for sid in sorted(self.stage_traces.keys())
         }
+
+    @contextmanager
+    def capture_messages(self) -> Iterator[None]:
+        """供单个运行时驱动者使用。每轮操作后取走消息，退出时释放未读数据。"""
+        if self._messages is not None:
+            raise RuntimeError("编排器已有消息消费者")
+        self._messages = []
+        try:
+            yield
+        finally:
+            self._messages = None
+
+    def drain_messages(self) -> list[OutputMessage]:
+        """按产生顺序取走增量输出和终态。提交、取消或执行抛错后也应在退出前取走。"""
+        if self._messages is None:
+            raise RuntimeError("请先通过 capture_messages() 开启消息收集")
+        messages, self._messages = self._messages, []
+        return messages
+
+    def _terminate(
+        self, state: OrchestratorRequestState, status: RequestStatus, error: Exception | None = None
+    ) -> None:
+        """请求移出活跃索引时只发布一次终态。"""
+        del self._requests[state.req_id]
+        state.status = status
+        if self._messages is not None:
+            self._messages.append(OutputMessage(state.req_id, status=status, error=error))
 
     def get_request_state(self, req_id: str) -> OrchestratorRequestState | None:
         """返回活跃请求的实时状态。终态后移出索引，已获取的引用仍保留最终状态。"""
@@ -122,8 +151,8 @@ class Orchestrator:
                 )
                 self.stages[entry_id].add_request(entry_payload)
                 state.active_stage_ids.add(entry_id)
-        except Exception:
-            self._stop(state, RequestStatus.FAILED)
+        except Exception as error:
+            self._stop(state, RequestStatus.FAILED, error)
             raise
         state.status = RequestStatus.RUNNING
         return req_id
@@ -182,11 +211,12 @@ class Orchestrator:
                     raise RuntimeError(f"请求 {state.req_id} 缺少必要阶段的输入: {missing}")
             if len(completed) < len(self._requests) and not self.has_pending():
                 raise RuntimeError("流水线已空闲，仍有请求缺少阶段结束信号")
+            if self._messages is not None:
+                self._messages.extend(OutputMessage(out.req_id, output=out) for out in emitted)
             for state in completed:
-                state.status = RequestStatus.FINISHED
-                del self._requests[state.req_id]
+                self._terminate(state, RequestStatus.FINISHED)
             return emitted
-        except Exception:
+        except Exception as error:
             # 已产生但未返回的事件不能丢失后继续执行，无法归因的共享计算错误也按整批处理。
             failed_ids = set()
             for stage in self.stages.values():
@@ -196,7 +226,7 @@ class Orchestrator:
             if not failed_ids or emitted:
                 failed_ids = set(self._requests)
             for req_id in failed_ids:
-                self._stop(self._requests[req_id], RequestStatus.FAILED)
+                self._stop(self._requests[req_id], RequestStatus.FAILED, error)
             raise
 
     def _step_stages(self, emitted: list[OmniOutput]) -> None:
@@ -262,15 +292,24 @@ class Orchestrator:
         if state is not None:
             self._stop(state, RequestStatus.ABORTED)
 
-    def _stop(self, state: OrchestratorRequestState, status: RequestStatus) -> None:
-        """释放取消或失败请求的资源，后续迟到的输出因请求已移除而被忽略。"""
+    def _stop(
+        self, state: OrchestratorRequestState, status: RequestStatus, error: Exception | None = None
+    ) -> None:
+        """清理时尽量释放所有组件，执行异常优先于清理异常。"""
         req_id = state.req_id
-        del self._requests[req_id]
-        state.status = status
-        self.connector.drop_request(req_id)
-        for stage in self.stages.values():
-            stage.abort(req_id)
-        for proc in self.processors.values():
-            proc.cleanup(req_id)
+        cleanup_error = None
+        actions = [self.connector.drop_request]
+        actions.extend(stage.abort for stage in self.stages.values())
+        actions.extend(proc.cleanup for proc in self.processors.values())
+        for action in actions:
+            try:
+                action(req_id)
+            except Exception as exc:
+                if cleanup_error is None:
+                    cleanup_error = exc
         state.active_stage_ids.clear()
         state.pending_transfers = 0
+        if error is None and cleanup_error is not None:
+            self._terminate(state, RequestStatus.FAILED, cleanup_error)
+            raise cleanup_error
+        self._terminate(state, status, error)
