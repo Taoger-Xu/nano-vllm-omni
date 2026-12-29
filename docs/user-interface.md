@@ -299,7 +299,42 @@ async with AsyncOmni(pipeline) as async_omni:
 
 ## 3. 如何理解生成器与流式推理？ {#generator}
 
-同一条请求有两种读法。`omni.generate(request)` 返回完整回答，`omni.stream(request)` 让你逐个读取事件。两种方式都需要模型逐步计算。差别在于，**每次产生输出后，谁把它接走，什么时候交给用户？**
+`omni.generate(request)` 和 `omni.stream(request)` 共享相同的底层推理逻辑。模型在推理过程中不断产生新的输出事件，区别在于上层接口如何消费这些事件。
+
+- **完整推理（Non-streaming）**：收集所有输出事件，待推理结束后聚合为完整结果，一次性返回给用户。
+- **流式推理（Streaming）**：每产生一个输出事件，就将其交付给用户，允许用户在推理完成前获取部分结果。
+
+```mermaid
+sequenceDiagram
+    participant M as Model
+    participant G as generate()
+    participant S as stream()
+    participant U as User
+
+    rect rgb(232, 237, 250)
+        Note over M,U: 完整推理 · generate()
+        M->>G: 杭州
+        M->>G: 是
+        M->>G: 浙江省
+        M->>G: 的省会
+        G->>G: 收集并聚合全部输出
+        G->>U: 杭州是浙江省的省会
+    end
+
+    rect rgb(228, 243, 237)
+        Note over M,U: 流式推理 · stream()
+        M->>S: 杭州
+        S->>U: 杭州
+        M->>S: 是
+        S->>U: 是
+        M->>S: 浙江省
+        S->>U: 浙江省
+        M->>S: 的省会
+        S->>U: 的省会
+    end
+```
+
+那么，如何设计一套统一的底层推理逻辑，同时支持这两种输出方式？Python 的生成器（Generator）为此提供了一种简洁的实现方式。
 
 ### 3.1 return 与 yield
 
