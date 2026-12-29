@@ -7,11 +7,79 @@ description: 从 Omni 的同步接口进入编排器，逐次追踪 next、step 
 
 [用户接口设计](./user-interface) · 第 2 篇
 
+上一篇[《使用示例与核心抽象》](./user-interface)介绍了 Pipeline、Request、Omni 和 Result，也演示了 Python 生成器如何暂停和恢复。本篇从 `result = omni.generate(request)` 开始，沿着源码追踪一次同步推理。
+
 `omni.stream(request)` 已经返回了第一个事件。你在循环体里停下来看变量，此时模型还会继续生成吗？再按一次“单步执行”，会不会触发新的 GPU 计算？
 
-我们从 [omni.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/entrypoints/omni.py) 追到 [orchestrator.py](https://github.com/Taoger-Xu/nano-vllm-omni/blob/main/nano_vllm_omni/orchestrator.py)，看一次调用如何推进、三种接口怎样复用计算、事件如何逐层返回。熟悉入口的读者可以直接跳到 [第 6 节的可运行实验](#step-and-yield) 和 [第 7 节的生成器调用链](#nested-generators)。
+读源码时，可以带着五个问题。
+
+1. `Omni`、`Pipeline` 和 `Orchestrator` 各自负责什么？
+2. 用户传入的 `Qwen25OmniRequest` 怎样变成编排器接收的 `StagePayload`？
+3. `generate()`、`generate_batch()` 和 `stream()` 怎样复用同一段推理逻辑？
+4. 调用方取一次 `next()`，编排器会执行几次 `step()`？事件又怎样通过 `yield` 逐层返回？
+5. 当一个用户暂停读取，另一个用户还要继续生成时，为什么需要 `AsyncOmni`？
+
+## 源码阅读指南
+
+先打开 **`entrypoints/omni.py`** 和 **`orchestrator.py`**。在前者的 `_run()` 里找到 `for output in self.orchestrator.run_until_complete()`，再跳到后者，看循环怎样把一次 `step()` 返回的列表拆成单个事件。
+
+| 源码文件 | 重点看什么 | 阅读时要弄清的问题 |
+| --- | --- | --- |
+| [`examples/run_qwen25_omni.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/examples/run_qwen25_omni.py#L26) | `main()` | 应用如何装配模型并发起调用？ |
+| [`entrypoints/omni.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L19) | `Omni`、`_Batch` | 谁分配请求 ID、消费事件、返回结果？ |
+| [`pipeline.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/pipeline.py#L13) | `OmniPipeline`、`StreamingTextPipeline`、`OmniRequestOutputs` | 入口要求模型提供哪些能力？哪些是可选的？ |
+| [`payload.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/payload.py#L41) | `StagePayload`、`StageOutput`、`OmniOutput` | 阶段输入、阶段输出和用户事件分别携带什么？ |
+| [`orchestrator.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L102) | `submit()`、`step()`、`run_until_complete()`、`abort()` | 谁推进计算、交付事件和取消请求？ |
+| [`models/qwen2_5_omni/pipeline.py`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L436) | `Qwen25OmniPipeline` 的 `prepare_request()`、`create_text_decoder()`、`build_result()` | Qwen 如何转换输入、增量解码和聚合结果？ |
+
+两个 `pipeline.py` 可以对照着读。根目录下的协议规定 `prepare_request()` 要返回 `StagePayload`，模型目录下的实现决定如何把具体请求装进这个对象。下图中的实线表示调用或数据传递，虚线表示协议约定。
+
+```mermaid
+flowchart TB
+    A["run_qwen25_omni.py · main()"] --> B["entrypoints/omni.py · Omni"]
+    B -->|"转换输入、聚合结果"| C["models/qwen2_5_omni/pipeline.py"]
+    P["pipeline.py · OmniPipeline"] -.->|"约定模型方法"| C
+    C --> D["payload.py · StagePayload"]
+    D -->|"由 Omni 提交"| E["orchestrator.py · Orchestrator"]
+    E --> F["payload.py · OmniOutput"]
+    F -->|"逐个交付"| B
+    style B fill:#e8edfa,color:#24385d
+    style E fill:#e4f3ed,color:#205440
+    style C fill:#fff1d6,color:#795313
+```
+
+::: details 展开追踪一次 generate(request) 的调用顺序
+
+```mermaid
+flowchart TB
+    A["main()"] --> B["Omni.generate(request)"]
+    B --> C["generate_batch([request])"]
+    C --> D["_make_batch() · 分配请求 ID"]
+    D --> E["开始遍历 _run(batch)"]
+    E --> F["Pipeline.prepare_request()"]
+    F --> G["Orchestrator.submit(payload)"]
+    G --> H["run_until_complete()"]
+    H --> I{"还有待处理的任务？"}
+    I -->|"有"| J["step() · 返回零个或多个事件"]
+    J --> K["逐个 yield OmniOutput"]
+    K --> L["generate_batch() 按请求 ID 收集"]
+    L -.->|"本轮事件已取完"| I
+    J -.->|"本轮无事件"| I
+    I -->|"没有"| M["Pipeline.build_result()"]
+    M --> N["generate() 返回 Qwen25OmniResult"]
+    style E fill:#e8edfa,color:#24385d
+    style J fill:#e4f3ed,color:#205440
+    style L fill:#fff1d6,color:#795313
+```
+
+`generate(request)` 把单条请求放进长度为 1 的列表，最后取回第一个结果。换成 `stream(request)`，同样会创建批次并遍历 `_run()`，但每收到一个事件就交给调用方，跳过按请求收集和最终聚合。
+:::
+
+熟悉入口的读者可以直接跳到[第 6 节的可运行实验](#step-and-yield)和[第 7 节的生成器调用链](#nested-generators)。关于阶段调度、数据传输和执行细节，见[第三部分 · 推理框架层设计](./framework-orchestrator)。
 
 ## 1. Omni 在推理框架中的位置
+
+源码定位 · [`main()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/examples/run_qwen25_omni.py#L26) · [`Omni`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L26) · [`OmniPipeline`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/pipeline.py#L22)
 
 导览应用有三种任务。给一位游客生成完整回答，提前录制多个城市的介绍，或者生成一段就播放一段。下面的示例复用[第一篇创建的 `omni` 和 `request`](./user-interface)。
 
@@ -63,6 +131,8 @@ flowchart TB
 
 ## 2. Omni 的代码结构
 
+源码定位 · [`_Batch`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L19) · [`Omni`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L26)
+
 ```mermaid
 flowchart TB
     subgraph Public["用户公开接口"]
@@ -97,6 +167,8 @@ flowchart TB
 
 ## 3. 初始化：绑定模型与编排器
 
+源码定位 · [`Omni.__init__()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L29) · [`OmniPipeline.orchestrator`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/pipeline.py#L26)
+
 ```python
 class Omni(Generic[Req, Res]):
     """单个同步调用独占编排器，批内请求共享调度。"""
@@ -120,6 +192,8 @@ assert omni.orchestrator is pipeline.orchestrator
 这两行可以验证对象身份。创建 `Omni` 不会再次加载权重。`_counter` 为当前入口分配递增的请求 ID，`_running` 标记当前调用是否还占用编排器。它只是状态检查，不能提供跨线程互斥。
 
 ## 4. 请求准备：_Batch 与 _make_batch()
+
+源码定位 · [`_Batch`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L19) · [`_make_batch()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L61)
 
 ```python
 @dataclass
@@ -165,6 +239,8 @@ flowchart TB
 例如南京已经生成完文字，下一轮 Thinker 只需要计算杭州和苏州。南京仍留在用户批次中，它的语音可能还在下游生成。`_Batch` 只保存请求和整批耗时，完整结果的事件容器由 `generate_batch()` 自己创建。
 
 ## 5. 推理驱动：_run()
+
+源码定位 · [`_run()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L71) · [`prepare_request()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L436) · [`submit()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L102)
 
 ```mermaid
 flowchart TB
@@ -304,6 +380,8 @@ batch.total_s = time.perf_counter() - start
 
 
 ## 6. 多阶段调度：step() 与 run_until_complete() {#step-and-yield}
+
+源码定位 · [`step()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L157) · [`run_until_complete()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L203) · [`OmniOutput`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/payload.py#L73)
 
 ### 6.1 一次 step() 会返回什么？
 
@@ -452,6 +530,8 @@ for i in range(1, 8):
 
 ## 7. 三层生成器如何协作？ {#nested-generators}
 
+源码定位 · [`stream()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L51) · [`_run()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L71) · [`run_until_complete()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L203)
+
 ### 7.1 从用户循环找到三层生成器
 
 ```mermaid
@@ -579,6 +659,8 @@ sequenceDiagram
 
 ## 8. 同步单请求与批量推理
 
+源码定位 · [`generate()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L35) · [`generate_batch()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L39) · [`OmniRequestOutputs`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/pipeline.py#L13) · [`build_result()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L468)
+
 ```python
 def generate(self, request: Req) -> Res:
     """返回单条请求的完整结果。"""
@@ -642,6 +724,8 @@ for city, answer in zip(cities, results):
 
 ## 9. 同步流式推理
 
+源码定位 · [`stream()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L51) · [`OmniOutput`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/payload.py#L73)
+
 ```python
 def stream(self, request: Req) -> Generator[OmniOutput, None, None]:
     """逐事件交付，不保留历史块。提前退出时用 close() 或 contextlib.closing。"""
@@ -682,6 +766,8 @@ with closing(omni.stream(request)) as events:
 两者可以独立选择。例如，开启分块后调用 `generate()`，应用仍然只拿到一份完整结果。若在同步流里执行耗时的播放操作，下一轮推理也会被推迟。可以先把音频块交给独立播放器，再继续迭代。
 
 ## 10. 增量反分词 {#detokenization}
+
+源码定位 · [`StreamingTextPipeline`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/pipeline.py#L40) · [`create_text_decoder()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L453)
 
 ### 10.1 Token ID 怎样变成文字？
 
@@ -772,6 +858,8 @@ Qwen 的实现用末尾的 Unicode 替换字符 `U+FFFD` 判断是否可能缺�
 
 ## 11. 异常处理与资源回收
 
+源码定位 · [`stream()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L51) · [`_run()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L71) · [`abort()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L209)
+
 ```python
 try:
     ...  # 第 5 节的提交、推理与事件交付
@@ -826,6 +914,8 @@ flowchart TB
 
 ## 12. 追踪一次完整的推理请求
 
+源码定位 · [`main()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/examples/run_qwen25_omni.py#L26) · [`prepare_request()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L436) · [`step()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L157) · [`build_result()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/models/qwen2_5_omni/pipeline.py#L468)
+
 ```mermaid
 flowchart TB
     A["generate()"] --> B["generate_batch()"]
@@ -868,6 +958,8 @@ assert text == answer.text
 这段验证代码会保留所有音频块，日常播放仍可逐块消费。
 
 ## 13. 从 Omni 到 AsyncOmni
+
+源码定位 · [`_make_batch()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/entrypoints/omni.py#L61) · [`has_pending()`](https://github.com/Taoger-Xu/nano-vllm-omni/blob/1bdd1cf76defc43db81dcf564a4d7981c421f9e5/nano_vllm_omni/orchestrator.py#L198)
 
 回到开头的断点。用户停在循环体里时，同步驱动暂停。再次取值时，若当前列表还有事件，会先交付它。若列表耗尽，才会检查是否需要继续调度。已提交的 GPU 工作可能继续运行。
 
