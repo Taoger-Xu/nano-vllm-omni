@@ -3,14 +3,16 @@ pageClass: model-guide
 description: 从加载模型到获取结果，推导 Omni、模型专属请求和显式 Pipeline 的接口边界，再追踪一次生成如何落到 Stage。
 ---
 
-# User Interface · 用户接口设计
+# Pipeline 契约与内部实现
+
+[用户接口设计](./user-interface) · 第 4 篇　已有同步调用经验的读者可以直接从 [Protocol 与泛型](#protocol) 或 [请求生命周期](#lifecycle) 开始。
 
 假设你要做一个语音导游。用户输入“介绍一下杭州”，程序需要显示回答，同时播放语音。第二天，你想给这段介绍配一段西湖视频。**从生成语音换到生成视频，调用代码里哪些地方应该变？**
 
 [第一部分 · 接口设计动机](#_1-设计目标与非目标) ｜ [第二部分 · 用户接口设计](#pipeline) ｜ [第三部分 · 内部实现机制](#_2-系统分层与核心抽象)
 
 ::: tip 阅读示例
-本文用 `Omni` 和显式 Pipeline 推导目标 API。要直接运行当前仓库，请看[第 5 章的 Qwen 示例](#核心目标-保留-vllm-omni-的灵魂)。
+同步入口 `Omni` 已支持 Qwen2.5-Omni。AsyncOmni 与视频 Pipeline 是设计示例。实际调用见[第 5 章的 Qwen 示例](#核心目标-保留-vllm-omni-的灵魂)。
 :::
 
 ## 1. 从第一性原理理解用户接口 {#_1-设计目标与非目标}
@@ -145,7 +147,7 @@ Omni 为请求分配 ID，调用 Pipeline 转换输入，驱动编排器，再�
 
 ## 5. 完整的用户调用过程 {#usage}
 
-### 5.1 目标接口 · 显式装配，统一调用
+### 5.1 Qwen · 显式装配，统一调用 {#核心目标-保留-vllm-omni-的灵魂}
 
 ```python
 from nano_vllm_omni import Omni
@@ -166,7 +168,7 @@ print(result.text)
 print(result.audio.shape, result.sample_rate)
 ```
 
-换成视频模型时，只需要换掉加载类、请求类型和结果读取方式。中间仍然调用 `generate(request)`。
+下面的视频示例展示目标接口。换成视频模型时，只需要换掉加载类、请求类型和结果读取方式。中间仍然调用 `generate(request)`。
 
 ```python
 from nano_vllm_omni.models.lingbot_video import LingBotVideoPipeline, LingBotVideoRequest
@@ -177,28 +179,22 @@ result = video_omni.generate(request)
 print(result.video.shape, result.fps)
 ```
 
-### 5.2 当前可用的 Qwen 接口 {#核心目标-保留-vllm-omni-的灵魂}
+### 5.2 批量生成与流式读取
 
-当前仓库由 `Qwen25OmniEngine` 同时负责装配和执行。下面的示例需要可访问的 Qwen 权重、模型依赖和可用的 CUDA 设备。
+复用上面的 Qwen 实例。批量调用按输入顺序返回完整结果。逐块读取时，文字结束后仍可能收到音频。需要提前停止时，用 `closing` 保证离开作用域时取消未完成的工作。
 
 ```python
-from nano_vllm_omni.models.qwen2_5_omni import Qwen25OmniEngine, Qwen25OmniRequest
+from contextlib import closing
 
-# 1. 加载模型
-engine = Qwen25OmniEngine(model_path="Qwen/Qwen2.5-Omni-3B")
+requests = [Qwen25OmniRequest(prompt=city) for city in ("介绍杭州", "介绍苏州")]
+results = omni.generate_batch(requests)
 
-# 2. 构造输入
-request = Qwen25OmniRequest(prompt="介绍一下杭州", speaker="Chelsie")
-
-# 3. 执行推理
-result = engine.generate_batch([request])[0]
-
-# 4. 获取结果
-print(result.text)
-print(result.audio.shape, result.sample_rate)
+with closing(omni.stream(requests[0])) as events:
+    for event in events:
+        print(event.modality, event.chunk_idx, event.finished)
 ```
 
-单条请求也可以直接调用 `engine.generate(prompt="介绍一下杭州", speaker="Chelsie")`。它在内部构造同一个请求对象，再交给批量接口。
+若要让 Talker 提前消费文字条件，加载时设置 `async_chunk=True`。同一个编排器必须先结束当前调用，再启动下一次生成。
 
 ## 6. Protocol 与泛型设计 {#protocol}
 
@@ -255,6 +251,8 @@ class OmniPipeline(Protocol[RequestT, ResultT]):
         """将同一请求的有序输出组装为模型专属结果。"""
         ...
 ```
+
+`OmniRequestOutputs` 是按请求收集的事件列表，另存 `req_id` 和整批耗时 `total_s`。即便一个请求没有产生事件，模型仍能构造带 ID 的结果。
 
 ### 6.2 泛型保留输入与输出的对应关系
 
@@ -395,14 +393,14 @@ flowchart TB
 
 ### 9.1 从已有实现提取模型适配层
 
-打开 `nano_vllm_omni/models/qwen2_5_omni/engine.py`，按下面的顺序追踪一条请求。
+`entrypoints/omni.py` 管理批量执行，`models/qwen2_5_omni/pipeline.py` 实现模型适配。
 
-| 当前实现 | 可提取的职责 |
+| 当前实现 | 职责 |
 |---|---|
-| `Qwen25OmniEngine.__init__()` | 加载模型，装配 Pipeline |
-| `_build_multimodal_inputs()` 与载荷构造 | 实现 `prepare_request()` |
-| `generate_batch()` 中的 ID 分配、提交与循环 | 统一入口负责请求管理 |
-| 文本解码、波形拼接与结果构造 | 实现 `build_result()` |
+| `Qwen25OmniPipeline.from_pretrained()` | 加载模型，装配 Pipeline |
+| `prepare_request()` | 调用 `_build_multimodal_inputs()` 并构造载荷 |
+| `Omni.generate_batch()` | 分配 ID、提交请求、记录每次输出的相对耗时并按请求分组 |
+| `build_result()` | 解码文本、拼接波形，根据事件耗时还原首字与首段音频延迟 |
 
 ### 9.2 接入视频模型时需要增加什么？
 

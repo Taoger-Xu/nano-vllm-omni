@@ -59,7 +59,7 @@ export default defineConfig({
     nav: [
       { text: '首页', link: '/' },
       { text: '模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
-      { text: 'User Interface', link: '/architecture' },
+      { text: '用户接口设计', link: '/user-interface' },
       { text: '模型实战', items: modelGuides },
       { text: '路线图', link: '/roadmap' },
     ],
@@ -71,17 +71,26 @@ export default defineConfig({
         items: [
           { text: '六类模型全景 & Agent-Native', link: '/model_landscape_and_agent_native' },
           { text: '一套 Stage 抽象如何支持六类模型', link: '/review' },
-          { text: 'User Interface · 用户接口', link: '/architecture' },
           { text: '核心接口契约（Interfaces）', link: '/interfaces' },
         ],
       },
       {
-        text: '二、模型接入实战',
+        text: '二、用户接口设计',
+        collapsed: false,
+        items: [
+          { text: '01 · 使用示例与核心抽象', link: '/user-interface' },
+          { text: '02 · Omni 与同步推理', link: '/user-interface-sync' },
+          { text: '03 · AsyncOmni 与请求生命周期', link: '/user-interface-async' },
+          { text: '04 · Pipeline 契约与内部实现', link: '/architecture' },
+        ],
+      },
+      {
+        text: '三、模型接入实战',
         collapsed: false,
         items: modelGuides.map(group => ({ ...group, collapsed: false })),
       },
       {
-        text: '三、开发与规划',
+        text: '四、开发与规划',
         collapsed: false,
         items: [
           { text: '文档开发规范', link: '/documentation-guide' },
