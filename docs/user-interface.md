@@ -226,7 +226,7 @@ for output in omni.stream(request):
         play_audio(output.audio, output.sample_rate)
 ```
 
-文字结束后仍可能有音频到达，应继续读取直到迭代结束。若只想试听第一块，见[提前关闭输出流](./user-interface-sync)。
+文字结束后仍可能有音频到达，应继续读取直到迭代结束。若只想试听第一块，见[提前关闭输出流](./user-interface-sync#_3-怎样拿到第一块音频就停止)。
 
 ### 2.4 异步推理（规划中）
 
@@ -297,7 +297,163 @@ async with AsyncOmni(pipeline) as async_omni:
 
 **从七种用法可以得到一条设计原则：模型决定输入和结果的类型，应用决定如何等待、何时接收结果。** 从离线录制切换到在线导览，可以复用模型装配和请求类型。需要完整回答时用 `generate()`，需要增量事件时用 `stream()`，是否使用异步入口则取决于等待期间还要处理哪些工作。
 
-## 3. 从一次调用看六个核心概念
+## 3. 如何理解生成器与流式推理？ {#generator}
+
+同一条请求有两种读法。`omni.generate(request)` 返回完整回答，`omni.stream(request)` 让你逐个读取事件。两种方式都需要模型逐步计算。差别在于，**每次产生输出后，谁把它接走，什么时候交给用户？**
+
+### 3.1 return 与 yield
+
+先用生成三个数字的例子观察交付时机。下面两段 Python 不依赖模型和 GPU。
+
+```python
+def collect_numbers():
+    outputs = []
+    for i in range(3):
+        print("生成", i)
+        outputs.append(i)
+    return outputs
+
+print("收到", collect_numbers())
+```
+
+程序先打印三次“生成”，最后打印一次 `收到 [0, 1, 2]`。换成生成器函数，调用方可以在下一个数字产生前处理当前数字。
+
+```python
+def generate_numbers():
+    for i in range(3):
+        print("生成", i)
+        yield i
+
+for number in generate_numbers():
+    print("收到", number)
+```
+
+```text
+生成 0
+收到 0
+生成 1
+收到 1
+生成 2
+收到 2
+```
+
+```mermaid
+flowchart TB
+    subgraph R["普通函数 · 收集后返回"]
+        A["生成 0"] --> B["生成 1"] --> C["生成 2"]
+        C --> D["return 整个列表"] --> E["用户收到 0、1、2"]
+    end
+    subgraph Y["生成器 · 逐次交付"]
+        F["生成 0"] --> G["yield 0"]
+        G -.->|"next()"| H["生成 1"] --> I["yield 1"]
+        I -.->|"next()"| J["生成 2"] --> K["yield 2"]
+    end
+    style D fill:#e8edfa,color:#24385d
+    style G fill:#e4f3ed,color:#205440
+    style I fill:#e4f3ed,color:#205440
+    style K fill:#e4f3ed,color:#205440
+```
+
+| 观察点 | 示例中的普通函数 | 示例中的生成器 |
+|---|---|---|
+| 交付时机 | `return` 时交付整个列表 | 每次 `yield` 交付一项 |
+| 执行位置 | 返回后这次调用结束 | 暂停在 `yield`，保留局部变量和循环位置 |
+| 获取后续结果 | 重新调用函数 | 对同一个对象调用 `next()` |
+| 在推理中的用途 | 聚合出完整回答 | 交付文本事件和音频块 |
+
+### 3.2 Generator 的执行机制
+
+重新创建一个生成器，先别写 `for` 循环。试着在下面每一行设置断点。
+
+```python
+numbers = generate_numbers()    # 只创建生成器，还没有打印“生成”
+first = next(numbers)           # 打印“生成 0”，返回 0
+second = next(numbers)          # 从上一次暂停处继续，返回 1
+third = next(numbers)           # 返回 2
+assert next(numbers, None) is None
+```
+
+```mermaid
+sequenceDiagram
+    participant U as 调用方
+    participant G as 生成器
+    U->>G: generate_numbers()
+    Note over G: 函数体尚未执行
+    U->>G: next()
+    G-->>U: yield 0
+    Note over G: 保存循环位置和局部变量
+    U->>G: next()
+    G-->>U: yield 1
+    U->>G: next()
+    G-->>U: yield 2
+    U->>G: next()
+    G-->>U: StopIteration
+```
+
+这体现了生成器的三个特性。**惰性执行**让调用方决定何时开始，**状态保持**让循环可以从暂停处继续，**增量输出**让用户提前拿到部分结果。
+
+注意最后一次取值。交付 2 时，函数还停在 `yield`。再取一次，循环才真正结束。普通的 `next(numbers)` 此时会抛出 `StopIteration`，上例指定了默认值 `None`。推理流同样需要正常读完或主动关闭，才能完成清理。
+
+### 3.3 为什么源码里没有显式调用 next()？
+
+```python
+for output in omni.stream(request):
+    print(output.modality, output.chunk_idx)
+```
+
+`for` 通过迭代器协议自动获取下一项。上面的控制流程可以展开成以下写法。两段代码任选其一，分别运行会发起两次推理。
+
+```python
+events = iter(omni.stream(request))
+while True:
+    try:
+        output = next(events)
+    except StopIteration:
+        break
+    print(output.modality, output.chunk_idx)
+```
+
+```mermaid
+flowchart TB
+    A["for output in events"] --> B["iter(events)"]
+    B --> C["next(iterator)"]
+    C -->|"取得一个事件"| E["执行循环体"]
+    E --> C
+    C -->|"StopIteration"| F["结束循环"]
+    style C fill:#e8edfa,color:#24385d
+    style E fill:#e4f3ed,color:#205440
+```
+
+当外层函数自己也是生成器时，它可以用 `for` 读取底层事件，处理后再 `yield` 给调用者。这正是 [Omni 的三层生成器](./user-interface-sync#nested-generators) 传递结果的方式。
+
+### 3.4 同步与流式是两个独立概念
+
+```python
+import time
+
+for output in omni.stream(request):
+    print(output.modality)
+    time.sleep(2)
+```
+
+上面的脚本会提前收到事件，但每次休眠两秒期间，当前调用链不会主动发起下一轮调度。已经提交给 GPU 的工作仍可能继续。生成器本身不会创建后台线程。
+
+| 概念 | 它回答的问题 |
+|---|---|
+| 同步 | 获取结果或下一个事件时，调用方会阻塞多久？ |
+| 异步 | 等待期间，事件循环能否处理其他任务？ |
+| 流式 | 完整结果产生前能否消费部分输出？ |
+| 批处理 | 多条请求能否合并计算？ |
+
+| 调用方式 | 获取完整结果 | 逐事件交付 |
+|---|---|---|
+| 同步 `Omni` | `omni.generate(request)` | `for event in omni.stream(request)` |
+| 异步 `AsyncOmni`（规划中） | `await omni.generate(request)` | `async for event in omni.stream(request)` |
+
+读到这里，可以再问一个问题。用户每取一次结果，模型就恰好计算一次吗？第二篇将用[两个请求、三轮调度和六个事件](./user-interface-sync#step-and-yield)逐次验证。
+
+
+## 4. 从一次调用看六个核心概念
 
 最初的四个问题涵盖了从加载模型到获取结果的过程。看过七种用法后，还需要考虑两个时间范围不同的问题。
 
@@ -338,7 +494,7 @@ flowchart TB
 
 这六项描述职责。写一个单次推理脚本，用到的具体类型只有 `Qwen25OmniPipeline`、`Qwen25OmniRequest`、`Omni` 和返回的 `Qwen25OmniResult`。后台循环与 `AsyncOmni` 属于规划中的在线接口。
 
-## 4. 为什么要显式写出 Pipeline 和 Request？
+## 5. 为什么要显式写出 Pipeline 和 Request？
 
 把“介绍杭州”改为“生成一段西湖日出的视频”，问题就变了。音色对语音有意义，视频关心帧数和分辨率。若把所有参数塞进 `generate()`，调用前很难判断哪些参数对当前模型有效。
 
@@ -357,7 +513,7 @@ flowchart TB
 
 如果应用只需要保存一份完整的导览，选 `generate()`。如果游客希望尽快听到第一句话，选 `stream()`。两条路径各自会执行一次推理，读取已有结果时无需再调用一次。
 
-## 5. 按使用场景继续阅读
+## 6. 按使用场景继续阅读
 
 | 我现在要做什么 | 对应入口 | 阅读 |
 |---|---|---|
