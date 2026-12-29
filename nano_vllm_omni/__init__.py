@@ -3,6 +3,7 @@
 from nano_vllm_omni.config import PipelineConfig, SamplingParams, StageConfig, StageExecutionType
 from nano_vllm_omni.connector import BaseConnector, InProcessQueueConnector
 from nano_vllm_omni.entrypoints import ClientRequestState, Omni
+from nano_vllm_omni.engine_loop import EngineLoop, EngineState
 from nano_vllm_omni.orchestrator import Orchestrator, StageTrace
 from nano_vllm_omni.payload import (
     OmniOutput,
@@ -48,6 +49,8 @@ __all__ = [
     "DiffusionRequestState",
     "DiffusionStage",
     "DiffusionTransformerProtocol",
+    "EngineLoop",
+    "EngineState",
     "GenStage",
     "InProcessQueueConnector",
     "KVCacheConfig",

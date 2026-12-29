@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import time
+from threading import get_ident
 from typing import Any
 
 from nano_vllm_omni.config import PipelineConfig
@@ -84,6 +85,7 @@ class Orchestrator:
         self._final_output_stage_ids = frozenset(s.stage_id for s in pipeline_config.stages if s.final_output)
         self._requests: dict[str, OrchestratorRequestState] = {}
         self._messages: list[OutputMessage] | None = None
+        self._owner: int | None = None
         self.stage_traces: dict[int, StageTrace] = {
             s.stage_id: StageTrace(stage_id=s.stage_id, model_stage=s.model_stage)
             for s in pipeline_config.stages
@@ -108,14 +110,21 @@ class Orchestrator:
         """供单个运行时驱动者使用。每轮操作后取走消息，退出时释放未读数据。"""
         if self._messages is not None:
             raise RuntimeError("编排器已有消息消费者")
+        self._owner = get_ident()
         self._messages = []
         try:
             yield
         finally:
             self._messages = None
+            self._owner = None
+
+    def _check_owner(self) -> None:
+        if self._owner is not None and self._owner != get_ident():
+            raise RuntimeError("编排器由其他线程独占")
 
     def drain_messages(self) -> list[OutputMessage]:
         """按产生顺序取走增量输出和终态。提交、取消或执行抛错后也应在退出前取走。"""
+        self._check_owner()
         if self._messages is None:
             raise RuntimeError("请先通过 capture_messages() 开启消息收集")
         messages, self._messages = self._messages, []
@@ -136,6 +145,7 @@ class Orchestrator:
 
     def submit(self, payload: StagePayload) -> str:
         """向所有入口提交同一请求，部分准入失败时回滚本次提交。"""
+        self._check_owner()
         if not self._entry_stage_ids:
             raise RuntimeError("PipelineConfig has no entry stage (input_sources == ())")
         req_id = payload.req_id
@@ -198,6 +208,7 @@ class Orchestrator:
 
     def step(self) -> list[OmniOutput]:
         """执行一轮下游优先调度，返回本轮收集到的所有最终多模态输出。"""
+        self._check_owner()
         emitted: list[OmniOutput] = []
         try:
             self._step_stages(emitted)
@@ -276,6 +287,7 @@ class Orchestrator:
                     state.finished_stage_ids.add(stage_id)
 
     def has_pending(self) -> bool:
+        self._check_owner()
         return self.connector.has_pending() or any(
             stage.has_pending() for stage in self.stages.values()
         )
@@ -288,6 +300,7 @@ class Orchestrator:
 
     def abort(self, req_id: str) -> None:
         """向所有 Stage、Connector 和 Processor 广播取消该请求。"""
+        self._check_owner()
         state = self._requests.get(req_id)
         if state is not None:
             self._stop(state, RequestStatus.ABORTED)
